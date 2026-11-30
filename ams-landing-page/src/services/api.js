@@ -93,9 +93,11 @@ class ApiService {
   }
 
   // Kiosk Endpoint
-  scanKiosk(imageData, studentName = '') {
+  scanKiosk(imageData, studentName = '', lat = null, lon = null) {
     const payload = { image: imageData };
     if (studentName) payload.student_name = studentName;
+    if (lat != null) payload.latitude = lat;
+    if (lon != null) payload.longitude = lon;
     return this.request('/kiosk/scan', { method: 'POST', body: payload });
   }
 
