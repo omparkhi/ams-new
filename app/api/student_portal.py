@@ -559,3 +559,4 @@ def export_student_attendance(current_user):
         return jsonify({'error': f'Failed to generate Excel export: {str(e)}'}), 500
     finally:
         conn.close()
+

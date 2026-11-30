@@ -177,7 +177,7 @@ def register_company():
 @api_bp.route('/auth/login', methods=['POST'])
 def login():
     """
-    Unified login endpoint for Company Admins and Super Admin.
+    Unified login endpoint for Company Admins, Students, and Super Admin.
     """
     data = request.get_json(silent=True) or {}
     username = data.get('username', '').strip()

@@ -467,3 +467,4 @@ export default function StudentAuth({ initialMode = 'signup' }) {
     </div>
   );
 }
+
