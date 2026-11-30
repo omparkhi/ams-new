@@ -172,15 +172,15 @@
   font-size: 0.9rem;
 }
 
-/* Stats Cards from admin_panel.html */
-.stats {
+/* Stats Cards from legacy admin_panel.html - strictly scoped */
+.ams-app-container .stats {
   display: flex;
   gap: 20px;
   margin: 20px 0;
   flex-wrap: wrap;
 }
 
-.stat-card {
+.ams-app-container .stat-card {
   background-color: #2C3E50;
   padding: 20px;
   border-radius: 10px;
@@ -189,20 +189,20 @@
   text-align: center;
 }
 
-.stat-card .icon {
+.ams-app-container .stat-card .icon {
   font-size: 1.5rem;
   margin-bottom: 10px;
   display: block;
 }
 
-.stat-card h3 {
+.ams-app-container .stat-card h3 {
   font-size: 2rem;
   font-weight: bold;
   margin: 10px 0;
   color: #fff;
 }
 
-.stat-card p {
+.ams-app-container .stat-card p {
   color: #A0A0A0;
   font-size: 0.9rem;
 }

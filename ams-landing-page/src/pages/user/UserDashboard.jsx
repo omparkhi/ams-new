@@ -513,8 +513,80 @@ export default function UserDashboard() {
               ===================================================================== */}
           {activeTab === 'overview' && (
             <div>
-              {/* TOP ROW: Area Chart (Left) + Donut Gauge (Right) */}
-              <div className="dashboard-grid-top" style={{ marginBottom: '20px' }}>
+              {/* TOP 4 STATS CARDS GRID */}
+              <div className="payroll-kpi-grid" style={{ marginBottom: '24px' }}>
+                {/* 1. Attendance Rate */}
+                <div className="payroll-kpi-card" style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '22px 24px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                    <span className="payroll-kpi-label" style={{ color: '#64748B', fontSize: '0.84rem', fontWeight: 600 }}>Attendance Rate</span>
+                    <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#EEF2FF', color: '#5B50E5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <AttendanceBadgeIcon size={20} />
+                    </div>
+                  </div>
+                  <div className="payroll-kpi-val" style={{ color: '#0F172A', fontSize: '1.75rem', fontWeight: 700, lineHeight: 1.2 }}>
+                    {attendanceRate}%
+                  </div>
+                  <span style={{ fontSize: '0.78rem', color: '#059669', fontWeight: 600, marginTop: '6px', display: 'inline-block' }}>
+                    {presentDays} of {totalDays || 1} tracked shifts
+                  </span>
+                </div>
+
+                {/* 2. Days Present */}
+                <div className="payroll-kpi-card" style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '22px 24px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                    <span className="payroll-kpi-label" style={{ color: '#64748B', fontSize: '0.84rem', fontWeight: 600 }}>Days Present</span>
+                    <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#ECFDF5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div className="payroll-kpi-val" style={{ color: '#0F172A', fontSize: '1.75rem', fontWeight: 700, lineHeight: 1.2 }}>
+                    {presentDays} Days
+                  </div>
+                  <span style={{ fontSize: '0.78rem', color: '#64748B', fontWeight: 500, marginTop: '6px', display: 'inline-block' }}>
+                    {absentDays} absences recorded
+                  </span>
+                </div>
+
+                {/* 3. Hours Logged */}
+                <div className="payroll-kpi-card" style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '22px 24px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                    <span className="payroll-kpi-label" style={{ color: '#64748B', fontSize: '0.84rem', fontWeight: 600 }}>Hours Logged</span>
+                    <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#FFFBEB', color: '#D97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="12" cy="12" r="10" />
+                        <polyline points="12 6 12 12 16 14" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div className="payroll-kpi-val" style={{ color: '#0F172A', fontSize: '1.75rem', fontWeight: 700, lineHeight: 1.2 }}>
+                    {totalHoursLogged} hrs
+                  </div>
+                  <span style={{ fontSize: '0.78rem', color: '#64748B', fontWeight: 500, marginTop: '6px', display: 'inline-block' }}>
+                    Required: {requiredHours} hrs / day
+                  </span>
+                </div>
+
+                {/* 4. Monthly Paid Leaves */}
+                <div className="payroll-kpi-card" style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '22px 24px', boxShadow: '0 1px 3px rgba(0,0,0,0.03)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                    <span className="payroll-kpi-label" style={{ color: '#64748B', fontSize: '0.84rem', fontWeight: 600 }}>Monthly Paid Leaves</span>
+                    <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#F5F3FF', color: '#7C3AED', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <ShiftSettingsIcon size={20} />
+                    </div>
+                  </div>
+                  <div className="payroll-kpi-val" style={{ color: '#0F172A', fontSize: '1.75rem', fontWeight: 700, lineHeight: 1.2 }}>
+                    {remainingLeaves} Remaining
+                  </div>
+                  <span style={{ fontSize: '0.78rem', color: '#64748B', fontWeight: 500, marginTop: '6px', display: 'inline-block' }}>
+                    Allowed: {leavesPerMonth} days / month
+                  </span>
+                </div>
+              </div>
+
+              {/* CHARTS ROW: Area Chart (Left) + Donut Gauge (Right) */}
+              <div className="dashboard-grid-top" style={{ marginBottom: '24px' }}>
                 {/* WIDGET 1: Work Hours Area Chart */}
                 <div className="modern-card">
                   <div className="card-header-flex">
@@ -637,67 +709,6 @@ export default function UserDashboard() {
                         </div>
                       </div>
                     </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4 STATS CARDS GRID */}
-              <div className="stats-grid" style={{ marginBottom: '20px' }}>
-                <div className="stat-card">
-                  <div className="stat-icon-wrap" style={{ background: '#EEF2FF', color: '#5B50E5' }}>
-                    <AttendanceBadgeIcon size={22} />
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-label">Attendance Rate</span>
-                    <div className="stat-value">{attendanceRate}%</div>
-                    <span className="stat-subtext" style={{ color: '#059669' }}>
-                      {presentDays} of {totalDays || 1} tracked shifts
-                    </span>
-                  </div>
-                </div>
-
-                <div className="stat-card">
-                  <div className="stat-icon-wrap" style={{ background: '#ECFDF5', color: '#059669' }}>
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                      <polyline points="22 4 12 14.01 9 11.01" />
-                    </svg>
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-label">Days Present</span>
-                    <div className="stat-value">{presentDays} Days</div>
-                    <span className="stat-subtext" style={{ color: '#64748B' }}>
-                      {absentDays} absences recorded
-                    </span>
-                  </div>
-                </div>
-
-                <div className="stat-card">
-                  <div className="stat-icon-wrap" style={{ background: '#FFFBEB', color: '#D97706' }}>
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="10" />
-                      <polyline points="12 6 12 12 16 14" />
-                    </svg>
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-label">Hours Logged</span>
-                    <div className="stat-value">{totalHoursLogged} hrs</div>
-                    <span className="stat-subtext" style={{ color: '#64748B' }}>
-                      Required: {requiredHours} hrs / day
-                    </span>
-                  </div>
-                </div>
-
-                <div className="stat-card">
-                  <div className="stat-icon-wrap" style={{ background: '#F5F3FF', color: '#7C3AED' }}>
-                    <ShiftSettingsIcon size={22} />
-                  </div>
-                  <div className="stat-info">
-                    <span className="stat-label">Monthly Paid Leaves</span>
-                    <div className="stat-value">{remainingLeaves} Remaining</div>
-                    <span className="stat-subtext" style={{ color: '#64748B' }}>
-                      Allowed: {leavesPerMonth} days / month
-                    </span>
                   </div>
                 </div>
               </div>
