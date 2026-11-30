@@ -14,6 +14,7 @@ except ImportError:
 
 from app.utils.face_utils import load_encodings, find_best_match, extract_face_embedding
 from app.utils.db_utils import get_db_connection
+from app.utils.geo_utils import calculate_haversine_distance, extract_client_ip, is_ip_matching
 from app.utils.attendance_utils import (
     read_attendance_from_db,
     log_attendance,
@@ -34,14 +35,77 @@ def kiosk_scan(current_user):
     """
     Live Attendance Kiosk Recognition.
     Processes a webcam frame, matches against enrolled 128-d vectors,
-    enforces IST shift timing and 6-hour minimum checkout rule.
-    Supports both native Dlib biometric recognition and visual feature fallback.
+    enforces IST shift timing, GPS Geofencing, and Office IP verification rules.
     """
     try:
         company_id = current_user.get('company_id')
         data = request.get_json(silent=True) or {}
         image_data = data.get('image', '')
         student_override = (data.get('student_name') or data.get('name') or '').strip()
+
+        # GPS & Network parameters
+        emp_lat = data.get('latitude')
+        if emp_lat is None:
+            emp_lat = data.get('lat')
+        emp_lon = data.get('longitude')
+        if emp_lon is None:
+            emp_lon = data.get('lng') or data.get('lon')
+
+        client_ip = extract_client_ip(request)
+
+        # 0. Load Company Geofencing and Network Rules
+        comp_conn = get_db_connection()
+        c_cfg = None
+        if comp_conn:
+            try:
+                c_cursor = comp_conn.cursor()
+                c_cursor.execute('SELECT "Latitude", "Longitude", "Geofence Radius", "Geofence Enabled", "Office IP", "IP Verification Enabled" FROM Companies WHERE "Company ID" = ?', (company_id,))
+                c_cfg = c_cursor.fetchone()
+            finally:
+                comp_conn.close()
+
+        geofence_enabled = c_cfg.get('geofence_enabled') if c_cfg else 0
+        comp_lat = c_cfg.get('latitude') if c_cfg else None
+        comp_lon = c_cfg.get('longitude') if c_cfg else None
+        geofence_radius = int(c_cfg.get('geofence_radius') or 100) if c_cfg else 100
+
+        ip_enabled = c_cfg.get('ip_verification_enabled') if c_cfg else 0
+        office_ip = (c_cfg.get('office_ip') or '').strip() if c_cfg else ''
+
+        distance_meters = None
+        location_status = 'Verified'
+
+        # Enforcement 1: Geofencing
+        if geofence_enabled in [1, True, '1', 'true', 'True'] and comp_lat is not None and comp_lon is not None:
+            if emp_lat is None or emp_lon is None or str(emp_lat).strip() == '' or str(emp_lon).strip() == '':
+                return jsonify({
+                    'status': 'location_required',
+                    'error': 'Location permission required. Please enable GPS on this device to verify in-office presence.'
+                }), 400
+
+            distance_meters = calculate_haversine_distance(emp_lat, emp_lon, comp_lat, comp_lon)
+            if distance_meters == -1:
+                return jsonify({
+                    'status': 'location_error',
+                    'error': 'Could not calculate GPS distance from office. Please retry with a clear GPS signal.'
+                }), 400
+
+            if distance_meters > geofence_radius:
+                dist_str = f"{round(distance_meters / 1000.0, 1)} km" if distance_meters >= 1000 else f"{distance_meters} meters"
+                return jsonify({
+                    'status': 'outside_geofence',
+                    'error': f'Attendance Rejected: You are outside registered office premises (Current distance: {dist_str}, Allowed: {geofence_radius}m).'
+                }), 403
+
+            location_status = f'In-Office ({distance_meters}m)'
+
+        # Enforcement 2: IP Network Verification
+        if ip_enabled in [1, True, '1', 'true', 'True'] and office_ip:
+            if not is_ip_matching(client_ip, office_ip):
+                return jsonify({
+                    'status': 'ip_mismatch',
+                    'error': f'Attendance Rejected: Device must be connected to authorized office Wi-Fi (Connected IP: {client_ip}).'
+                }), 403
 
         if not image_data or not isinstance(image_data, str):
             return jsonify({'error': 'Camera image data string is required.'}), 400
@@ -104,10 +168,26 @@ def kiosk_scan(current_user):
         snapshot_filename = f"{company_id}_{matched_name}_{today.replace('/', '-')}.jpg"
         snapshot_path = os.path.join(TEMP_CHECKIN_IMAGES_DIR, snapshot_filename)
 
+        def save_location_audit(student_name):
+            try:
+                rec_conn = get_db_connection()
+                if rec_conn:
+                    rec_cursor = rec_conn.cursor()
+                    rec_cursor.execute("""
+                        UPDATE AttendanceRecords
+                        SET punch_latitude = ?, punch_longitude = ?, punch_distance_meters = ?, punch_ip = ?, location_status = ?
+                        WHERE company_id = ? AND user_name = ? AND date = ?
+                    """, (emp_lat, emp_lon, distance_meters, client_ip, location_status, company_id, student_name, today))
+                    rec_conn.commit()
+                    rec_conn.close()
+            except Exception as e_audit:
+                logger.warning(f"Could not record attendance location audit trail: {e_audit}")
+
         # Case A: First scan of the day -> Check-In
         if not today_records or (not today_records[-1][2] and not today_records[-1][3]):
             success, expected_checkout, day_status = log_attendance(company_id, matched_name, 'checkin')
             if success:
+                save_location_audit(matched_name)
                 try:
                     pil_image.save(snapshot_path)
                 except Exception as e:
@@ -119,6 +199,7 @@ def kiosk_scan(current_user):
                     'checkin_time': format_time_ist(time_str),
                     'expected_checkout': format_time_ist(expected_checkout),
                     'day_status': day_status,
+                    'location_status': location_status,
                     'message': f"Checked in successfully! Expected out: {format_time_ist(expected_checkout)} ({day_status})"
                 }), 200
             else:
@@ -155,6 +236,7 @@ def kiosk_scan(current_user):
                 # Qualified for Check-Out
                 success, hours, day_status = log_attendance(company_id, matched_name, 'checkout')
                 if success:
+                    save_location_audit(matched_name)
                     # Preserve check-in snapshot proof for supervisor review, and optionally save checkout snapshot
                     try:
                         checkout_filename = f"{company_id}_{matched_name}_{today.replace('/', '-')}_out.jpg"
@@ -168,6 +250,7 @@ def kiosk_scan(current_user):
                         'checkout_time': format_time_ist(time_str),
                         'hours_worked': hours,
                         'day_status': day_status,
+                        'location_status': location_status,
                         'message': f"Checked out successfully! Total worked: {hours} hours ({day_status})."
                     }), 200
                 else:

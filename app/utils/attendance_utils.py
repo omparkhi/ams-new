@@ -107,7 +107,8 @@ def read_attendance_from_db(company_id):
 
         # 1. Primary Query: Normalized AttendanceRecords Table
         cursor.execute("""
-            SELECT user_name, date, in_time, out_time, status, expected_checkout, hours, day_status
+            SELECT user_name, date, in_time, out_time, status, expected_checkout, hours, day_status,
+                   punch_distance_meters, punch_ip, location_status
             FROM AttendanceRecords
             WHERE company_id = ? OR company_id = ?
             ORDER BY date DESC, user_name ASC
@@ -124,7 +125,10 @@ def read_attendance_from_db(company_id):
                     r['status'] or 'Absent',
                     r['expected_checkout'] or '',
                     r['hours'] or '0',
-                    r['day_status'] or 'Absent'
+                    r['day_status'] or 'Absent',
+                    r.get('punch_distance_meters'),
+                    r.get('punch_ip') or '',
+                    r.get('location_status') or 'Verified'
                 ])
             conn.close()
             return attendance

@@ -49,6 +49,7 @@ export default function App() {
         <Routes>
           {/* Public SaaS Auth Routes */}
           <Route path="/signup" element={<Signup />} />
+          <Route path="/signup/onboard" element={<Signup />} />
           <Route path="/login" element={<Login />} />
 
           {/* Public Dedicated Organization Kiosk Portal (Isolated from Admin) */}

@@ -178,6 +178,12 @@ def init_db_schema():
             CREATE INDEX IF NOT EXISTS idx_comp_slug ON Companies("Slug");
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Slug" VARCHAR(100);
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Kiosk PIN" VARCHAR(20) DEFAULT '123456';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Latitude" NUMERIC(10, 7) DEFAULT NULL;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Longitude" NUMERIC(10, 7) DEFAULT NULL;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Geofence Radius" INTEGER DEFAULT 100;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Geofence Enabled" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Office IP" VARCHAR(100) DEFAULT '';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "IP Verification Enabled" INTEGER DEFAULT 0;
         """)
 
         # 2. Users Table
@@ -209,6 +215,12 @@ def init_db_schema():
         """)
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_att_comp_date ON AttendanceRecords(company_id, date);')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_att_comp_user ON AttendanceRecords(company_id, user_name);')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS punch_latitude NUMERIC(10, 7) DEFAULT NULL;')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS punch_longitude NUMERIC(10, 7) DEFAULT NULL;')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS punch_distance_meters INTEGER DEFAULT NULL;')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS punch_ip VARCHAR(100) DEFAULT \'\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS location_status VARCHAR(50) DEFAULT \'Verified\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS snapshot_base64 TEXT DEFAULT \'\';')
 
         # 4. Leaves Table
         cursor.execute("""
@@ -243,8 +255,12 @@ def init_db_schema():
                 account_number VARCHAR(100) DEFAULT '',
                 ifsc_code VARCHAR(50) DEFAULT '',
                 payment_mode VARCHAR(50) DEFAULT 'Bank Transfer',
+                designation VARCHAR(100) DEFAULT 'Staff Member',
                 UNIQUE(company_id, user_name)
             );
+        """)
+        cursor.execute("""
+            ALTER TABLE SalaryStructures ADD COLUMN IF NOT EXISTS designation VARCHAR(100) DEFAULT 'Staff Member';
         """)
 
         # 6. Payroll Runs Table

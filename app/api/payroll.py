@@ -23,7 +23,7 @@ def admin_only(f):
 @admin_only
 def get_payroll_members(current_user):
     """
-    Returns all enrolled members for the tenant company along with their base salary.
+    Returns only members who have been explicitly configured on payroll for the tenant company.
     """
     company_id = current_user.get('company_id')
     conn = get_db_connection()
@@ -33,11 +33,12 @@ def get_payroll_members(current_user):
     try:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT u."User Name" as name, COALESCE(s.base_salary, 25000.0) as base_salary,
+            SELECT u."User Name" as name, s.base_salary,
+                   COALESCE(s.designation, 'Staff Member') as designation,
                    COALESCE(s.hra, 0.0) as hra, COALESCE(s.allowances, 0.0) as allowances
-            FROM Users u
-            LEFT JOIN SalaryStructures s ON s.company_id = u."Company ID" AND s.user_name = u."User Name"
-            WHERE u."Company ID" = ?
+            FROM SalaryStructures s
+            JOIN Users u ON u."Company ID" = s.company_id AND u."User Name" = s.user_name
+            WHERE s.company_id = ?
             ORDER BY u."User Name" ASC
         """, (company_id,))
 
@@ -46,6 +47,7 @@ def get_payroll_members(current_user):
             members.append({
                 'name': row['name'],
                 'base_salary': float(row['base_salary']),
+                'designation': row['designation'] or 'Staff Member',
                 'hra': float(row['hra']),
                 'allowances': float(row['allowances'])
             })
@@ -58,17 +60,49 @@ def get_payroll_members(current_user):
         conn.close()
 
 
+@api_bp.route('/payroll/available-users', methods=['GET'])
+@token_required
+@admin_only
+def get_available_users_for_payroll(current_user):
+    """
+    Returns registered members who are NOT yet added to SalaryStructures (available to put on payroll).
+    """
+    company_id = current_user.get('company_id')
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection error.'}), 500
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT u."User Name" as name
+            FROM Users u
+            LEFT JOIN SalaryStructures s ON s.company_id = u."Company ID" AND s.user_name = u."User Name"
+            WHERE u."Company ID" = ? AND s.user_name IS NULL
+            ORDER BY u."User Name" ASC
+        """, (company_id,))
+
+        users = [row['name'] for row in cursor.fetchall()]
+        return jsonify({'available_users': users, 'total': len(users)}), 200
+    except Exception as e:
+        logger.error(f"Error fetching available payroll users for {company_id}: {e}")
+        return jsonify({'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
 @api_bp.route('/payroll/salary', methods=['POST'])
 @token_required
 @admin_only
 def update_member_salary(current_user):
     """
-    Sets or updates the base monthly salary/stipend for a member.
+    Sets or updates the base monthly salary and designation for a member.
     """
     company_id = current_user.get('company_id')
     data = request.get_json(silent=True) or {}
     user_name = data.get('user_name', '').strip()
     base_salary = data.get('base_salary')
+    designation = data.get('designation', '').strip() or 'Staff Member'
 
     if not user_name:
         return jsonify({'error': 'User name is required.'}), 400
@@ -87,20 +121,59 @@ def update_member_salary(current_user):
     try:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO SalaryStructures (company_id, user_name, base_salary)
-            VALUES (?, ?, ?)
-            ON CONFLICT(company_id, user_name) DO UPDATE SET base_salary = excluded.base_salary
-        """, (company_id, user_name, base_salary))
+            INSERT INTO SalaryStructures (company_id, user_name, base_salary, designation)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(company_id, user_name) DO UPDATE 
+            SET base_salary = excluded.base_salary,
+                designation = excluded.designation
+        """, (company_id, user_name, base_salary, designation))
         conn.commit()
 
         return jsonify({
             'success': True,
             'message': f'Salary for {user_name} updated to {base_salary:.2f}',
             'user_name': user_name,
-            'base_salary': base_salary
+            'base_salary': base_salary,
+            'designation': designation
         }), 200
     except Exception as e:
         logger.error(f"Error updating salary for {user_name} ({company_id}): {e}")
+        return jsonify({'error': str(e)}), 500
+    finally:
+        conn.close()
+
+
+@api_bp.route('/payroll/salary/<path:user_name>', methods=['DELETE'])
+@token_required
+@admin_only
+def delete_member_salary(current_user, user_name):
+    """
+    Removes an employee from active payroll (SalaryStructures table).
+    """
+    company_id = current_user.get('company_id')
+    user_name = (user_name or '').strip()
+    if not user_name:
+        return jsonify({'error': 'User name is required.'}), 400
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection error.'}), 500
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            DELETE FROM SalaryStructures
+            WHERE company_id = ? AND user_name = ?
+        """, (company_id, user_name))
+        conn.commit()
+
+        return jsonify({
+            'success': True,
+            'message': f'{user_name} has been removed from payroll.',
+            'user_name': user_name
+        }), 200
+    except Exception as e:
+        logger.error(f"Error removing {user_name} from payroll ({company_id}): {e}")
         return jsonify({'error': str(e)}), 500
     finally:
         conn.close()
@@ -111,7 +184,7 @@ def update_member_salary(current_user):
 @admin_only
 def calculate_monthly_payroll(current_user):
     """
-    Auto-calculates monthly payroll from biometric AttendanceRecords.
+    Auto-calculates monthly payroll from biometric AttendanceRecords strictly for employees on payroll.
     Query parameters:
     - month (1-12, default current month)
     - year (YYYY, default current year)
@@ -136,15 +209,31 @@ def calculate_monthly_payroll(current_user):
     try:
         cursor = conn.cursor()
 
-        # 1. Fetch all members with their base salary
+        # 1. Fetch only configured employees with their base salary and designation
         cursor.execute("""
-            SELECT u."User Name" as name, COALESCE(s.base_salary, 25000.0) as base_salary
-            FROM Users u
-            LEFT JOIN SalaryStructures s ON s.company_id = u."Company ID" AND s.user_name = u."User Name"
-            WHERE u."Company ID" = ?
+            SELECT u."User Name" as name, s.base_salary,
+                   COALESCE(s.designation, 'Staff Member') as designation
+            FROM SalaryStructures s
+            JOIN Users u ON u."Company ID" = s.company_id AND u."User Name" = s.user_name
+            WHERE s.company_id = ?
             ORDER BY u."User Name" ASC
         """, (company_id,))
         users = cursor.fetchall()
+
+        if not users:
+            return jsonify({
+                'month': month,
+                'year': year,
+                'working_days': working_days,
+                'items': [],
+                'summary': {
+                    'total_employees': 0,
+                    'total_payout': 0.0,
+                    'avg_attendance_rate': 0.0,
+                    'is_locked': False,
+                    'status': 'No Staff Configured'
+                }
+            }), 200
 
         # 2. Check if this month is already approved/locked
         cursor.execute("""
@@ -210,6 +299,7 @@ def calculate_monthly_payroll(current_user):
 
             items.append({
                 'user_name': name,
+                'designation': u.get('designation', 'Staff Member'),
                 'base_salary': base_salary,
                 'working_days': working_days,
                 'present_days': present_count,

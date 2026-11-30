@@ -74,7 +74,7 @@ export const StudentAvatarIcon = ({ size = 20, className = '', style = {} }) => 
   </svg>
 );
 
-// 5. Payroll / Wallet Icon: Premium sleek card & wallet glyph
+// 5. Payroll / Wallet Icon: Sleek rounded modern wallet with card slot
 export const PayrollWalletIcon = ({ size = 20, className = '', style = {} }) => (
   <svg
     width={size}
@@ -89,10 +89,30 @@ export const PayrollWalletIcon = ({ size = 20, className = '', style = {} }) => 
     style={{ flexShrink: 0, ...style }}
     aria-hidden="true"
   >
-    <rect x="2" y="6" width="20" height="15" rx="3" />
-    <path d="M6 6V4.5A2.5 2.5 0 0 1 8.5 2h7A2.5 2.5 0 0 1 18 4.5V6" />
-    <path d="M16 13.5h4v3h-4a1.5 1.5 0 0 1 0-3z" />
-    <circle cx="17.5" cy="15" r="0.75" fill="currentColor" stroke="none" />
+    <path d="M19 7V5.5A2.5 2.5 0 0 0 16.5 3h-9A2.5 2.5 0 0 0 5 5.5V7" />
+    <rect x="2.5" y="7" width="19" height="13.5" rx="3.5" />
+    <path d="M15 11.5h4.5a1.5 1.5 0 0 1 1.5 1.5v1.5a1.5 1.5 0 0 1-1.5 1.5H15a1 1 0 0 1-1-1v-2.5a1 1 0 0 1 1-1z" />
+    <circle cx="17.5" cy="13.75" r="0.75" fill="currentColor" stroke="none" data-fill="solid" />
+  </svg>
+);
+
+// 6. Shift Settings Icon: Smooth rounded modern configuration gear
+export const ShiftSettingsIcon = ({ size = 20, className = '', style = {} }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    style={{ flexShrink: 0, ...style }}
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="3.2" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
   </svg>
 );
 
@@ -101,5 +121,6 @@ export default {
   AttendanceBadgeIcon,
   ScanViewfinderIcon,
   StudentAvatarIcon,
-  PayrollWalletIcon
+  PayrollWalletIcon,
+  ShiftSettingsIcon
 };

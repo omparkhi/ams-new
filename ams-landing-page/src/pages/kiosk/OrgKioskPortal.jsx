@@ -146,13 +146,35 @@ export default function OrgKioskPortal() {
     }
   };
 
+  // Helper to obtain browser GPS coordinates (zero-cost HTML5 geolocation)
+  const getCoordinates = () => {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        resolve({ latitude: null, longitude: null });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          resolve({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude
+          });
+        },
+        () => {
+          resolve({ latitude: null, longitude: null });
+        },
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
+      );
+    });
+  };
+
   // 6. Capture Attendance Scan
   const handleCaptureAttendance = async () => {
     if (!videoRef.current || !canvasRef.current || !streamActive) return;
 
     setIsProcessing(true);
     setScanError('');
-    setScanMessage('Analyzing facial biometrics...');
+    setScanMessage('Verifying location & facial biometrics...');
 
     try {
       const canvas = canvasRef.current;
@@ -164,12 +186,19 @@ export default function OrgKioskPortal() {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const imageData = canvas.toDataURL('image/jpeg', 0.88);
 
+      // Acquire GPS coordinates in parallel with image frame
+      const coords = await getCoordinates();
+
       const result = await api.request('/kiosk/scan', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${kioskToken}`
         },
-        body: { image: imageData }
+        body: {
+          image: imageData,
+          latitude: coords.latitude,
+          longitude: coords.longitude
+        }
       });
 
       setScanMessage(result.message || 'Scan completed');

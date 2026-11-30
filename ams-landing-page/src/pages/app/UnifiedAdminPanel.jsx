@@ -6,7 +6,8 @@ import {
   AttendanceBadgeIcon,
   ScanViewfinderIcon,
   StudentAvatarIcon,
-  PayrollWalletIcon
+  PayrollWalletIcon,
+  ShiftSettingsIcon
 } from '../../components/CustomNavIcons';
 import '../../styles/ams-modern.css';
 import AMS from "../../assets/ams2.png";
@@ -21,10 +22,87 @@ const resolveImageUrl = (url) => {
   return `${apiOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
+function CustomPayrollSelect({ value, options, onChange, minWidth = '130px' }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    if (open) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [open]);
+
+  const selectedOption = options.find((o) => o.value === value) || options[0];
+
+  return (
+    <div className="payroll-custom-select-wrap" ref={ref}>
+      <button
+        type="button"
+        className={`payroll-custom-select-btn ${open ? 'open' : ''}`}
+        onClick={() => setOpen((prev) => !prev)}
+        style={{ minWidth }}
+      >
+        <span>{selectedOption?.label || value}</span>
+        <svg
+          width="13"
+          height="13"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`select-chevron ${open ? 'rotate' : ''}`}
+        >
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="payroll-custom-select-dropdown">
+          {options.map((opt) => (
+            <div
+              key={opt.value}
+              className={`payroll-select-option ${opt.value === value ? 'selected' : ''}`}
+              onClick={() => {
+                onChange(opt.value);
+                setOpen(false);
+              }}
+            >
+              <span>{opt.label}</span>
+              {opt.value === value && (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function UnifiedAdminPanel() {
   const { user, logout } = useAuth();
   const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'attendance', 'mark-attendance', 'records'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   // Data states
   const [todayData, setTodayData] = useState(null);
@@ -61,8 +139,17 @@ export default function UnifiedAdminPanel() {
     check_in_time: '10:00',
     check_out_time: '18:30',
     required_hours: '7.0',
-    leaves_per_month: '2'
+    leaves_per_month: '2',
+    latitude: '',
+    longitude: '',
+    geofence_radius: 100,
+    geofence_enabled: false,
+    office_ip: '',
+    ip_verification_enabled: false,
+    current_detected_ip: ''
   });
+  const [detectingAdminLoc, setDetectingAdminLoc] = useState(false);
+  const [adminLocMsg, setAdminLocMsg] = useState('');
 
   // Kiosk Portal Link & Access PIN State
   const [kioskInfo, setKioskInfo] = useState({
@@ -118,7 +205,14 @@ export default function UnifiedAdminPanel() {
           check_in_time: (s['Check In Time'] || '10:00:00').substring(0, 5),
           check_out_time: (s['Check Out Time'] || '18:30:00').substring(0, 5),
           required_hours: String(s['Required Hours'] || '7.0'),
-          leaves_per_month: String(s['Leaves Per Month'] || '2')
+          leaves_per_month: String(s['Leaves Per Month'] || '2'),
+          latitude: s['Latitude'] != null ? String(s['Latitude']) : '',
+          longitude: s['Longitude'] != null ? String(s['Longitude']) : '',
+          geofence_radius: s['Geofence Radius'] != null ? Number(s['Geofence Radius']) : 100,
+          geofence_enabled: Boolean(s['Geofence Enabled']),
+          office_ip: s['Office IP'] || '',
+          ip_verification_enabled: Boolean(s['IP Verification Enabled']),
+          current_detected_ip: s['current_detected_ip'] || ''
         });
       }
       if (kioskRes && kioskRes.success) {
@@ -224,7 +318,7 @@ export default function UnifiedAdminPanel() {
         const isCompleted = result.status === 'already_completed';
         const isBlocked = result.status === 'checkout_blocked';
         const timeVal = formatTimeIST(result.checkout_time || result.checkin_time || getLiveTimeIST());
-        
+
         setAttendanceSuccessModal({
           open: true,
           name: result.name,
@@ -383,6 +477,36 @@ export default function UnifiedAdminPanel() {
     }
   };
 
+  // 1-Click Detect Location for Admin Shift & Location Settings
+  const handleDetectAdminLocation = () => {
+    setAdminLocMsg('');
+    if (!navigator.geolocation) {
+      alert("Geolocation is not supported by your browser.");
+      return;
+    }
+    setDetectingAdminLoc(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setDetectingAdminLoc(false);
+        const lat = pos.coords.latitude.toFixed(7);
+        const lon = pos.coords.longitude.toFixed(7);
+        const acc = Math.round(pos.coords.accuracy || 10);
+        setCompanyInfo(prev => ({
+          ...prev,
+          latitude: lat,
+          longitude: lon,
+          geofence_enabled: true
+        }));
+        setAdminLocMsg(`Detected: ${lat}°, ${lon}° (±${acc}m)`);
+      },
+      (err) => {
+        setDetectingAdminLoc(false);
+        alert(err.code === 1 ? "Location permission denied. Please allow GPS access in your browser." : "Could not retrieve GPS coordinates. Please enter manually.");
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+
   // Save Settings Modal
   const handleSaveSettings = async (e) => {
     e.preventDefault();
@@ -394,7 +518,14 @@ export default function UnifiedAdminPanel() {
         check_in_time: companyInfo.check_in_time,
         check_out_time: companyInfo.check_out_time,
         required_hours: companyInfo.required_hours,
-        leaves_per_month: companyInfo.leaves_per_month
+        leaves_per_month: companyInfo.leaves_per_month,
+        latitude: companyInfo.latitude,
+        longitude: companyInfo.longitude,
+        geofence_radius: companyInfo.geofence_radius,
+        geofence_enabled: companyInfo.geofence_enabled,
+        office_ip: companyInfo.office_ip,
+        ip_verification_enabled: companyInfo.ip_verification_enabled,
+        kiosk_pin: kioskInfo.kiosk_pin
       });
 
       if (kioskInfo.slug || kioskInfo.kiosk_pin) {
@@ -451,8 +582,8 @@ export default function UnifiedAdminPanel() {
   const [payrollItems, setPayrollItems] = useState([]);
   const [payrollSummary, setPayrollSummary] = useState(null);
   const [payrollMembers, setPayrollMembers] = useState([]);
-  const [payrollHistory, setPayrollHistory] = useState([]);
-  const [payrollSubTab, setPayrollSubTab] = useState('run'); // 'run', 'salaries', 'history'
+  const [availablePayrollUsers, setAvailablePayrollUsers] = useState([]);
+  const [payrollSubTab, setPayrollSubTab] = useState('payout'); // 'payout' or 'staff'
   const [payrollLoading, setPayrollLoading] = useState(false);
   const [payrollFinalizing, setPayrollFinalizing] = useState(false);
   const [payrollAlert, setPayrollAlert] = useState({ text: '', type: '' });
@@ -462,8 +593,11 @@ export default function UnifiedAdminPanel() {
   const [selectedPayslip, setSelectedPayslip] = useState(null);
   const [showPayslipModal, setShowPayslipModal] = useState(false);
 
-  // Edit Salary Modal
-  const [salaryEditModal, setSalaryEditModal] = useState({ open: false, userName: '', baseSalary: 25000, saving: false });
+  // Edit Staff Salary Modal
+  const [salaryEditModal, setSalaryEditModal] = useState({ open: false, userName: '', designation: 'Staff Member', baseSalary: 25000, saving: false });
+
+  // Add Staff to Payroll Modal
+  const [addStaffModal, setAddStaffModal] = useState({ open: false, userName: '', designation: 'Faculty / Staff', baseSalary: 25000, saving: false });
 
   const formatCurrency = (amount) => {
     const val = Number(amount) || 0;
@@ -506,25 +640,25 @@ export default function UnifiedAdminPanel() {
     }
   };
 
-  const loadPayrollHistory = async () => {
+  const loadAvailablePayrollUsers = async () => {
     try {
-      const res = await api.getPayrollHistory();
-      if (res && res.history) {
-        setPayrollHistory(res.history);
+      const res = await api.getPayrollAvailableUsers();
+      if (res && res.available_users) {
+        setAvailablePayrollUsers(res.available_users);
       }
     } catch (err) {
-      console.error("Error loading payroll history:", err);
+      console.error("Error loading available payroll users:", err);
     }
   };
 
   useEffect(() => {
     if (activeTab === 'payroll') {
-      if (payrollSubTab === 'run') {
+      if (payrollSubTab === 'payout') {
         loadPayrollData(payrollMonth, payrollYear, payrollWorkingDays);
-      } else if (payrollSubTab === 'salaries') {
         loadPayrollMembers();
-      } else if (payrollSubTab === 'history') {
-        loadPayrollHistory();
+      } else if (payrollSubTab === 'staff') {
+        loadPayrollMembers();
+        loadAvailablePayrollUsers();
       }
     }
   }, [activeTab, payrollSubTab]);
@@ -557,16 +691,79 @@ export default function UnifiedAdminPanel() {
     if (!salaryEditModal.userName) return;
     setSalaryEditModal(prev => ({ ...prev, saving: true }));
     try {
-      await api.updateMemberSalary(salaryEditModal.userName, salaryEditModal.baseSalary);
-      setPayrollAlert({ text: `Base monthly salary for ${salaryEditModal.userName} updated to ${formatCurrency(salaryEditModal.baseSalary)}`, type: 'success' });
-      setSalaryEditModal({ open: false, userName: '', baseSalary: 25000, saving: false });
-      loadPayrollMembers();
+      await api.updateMemberSalary(salaryEditModal.userName, salaryEditModal.baseSalary, salaryEditModal.designation);
+      setPayrollAlert({ text: `Salary for ${salaryEditModal.userName} updated to ${formatCurrency(salaryEditModal.baseSalary)} (${salaryEditModal.designation})`, type: 'success' });
+      setSalaryEditModal({ open: false, userName: '', designation: 'Staff Member', baseSalary: 25000, saving: false });
+      await loadPayrollMembers();
       loadPayrollData(payrollMonth, payrollYear, payrollWorkingDays);
     } catch (err) {
       console.error("Error updating salary:", err);
       alert(err.message || 'Failed to update salary');
       setSalaryEditModal(prev => ({ ...prev, saving: false }));
     }
+  };
+
+  const handleAddStaff = async (e) => {
+    e.preventDefault();
+    if (!addStaffModal.userName) {
+      alert('Please select a member to place on payroll.');
+      return;
+    }
+    setAddStaffModal(prev => ({ ...prev, saving: true }));
+    try {
+      await api.updateMemberSalary(addStaffModal.userName, addStaffModal.baseSalary, addStaffModal.designation);
+      setPayrollAlert({ text: `${addStaffModal.userName} has been added to payroll with salary ${formatCurrency(addStaffModal.baseSalary)} (${addStaffModal.designation})`, type: 'success' });
+      setAddStaffModal({ open: false, userName: '', designation: 'Faculty / Staff', baseSalary: 25000, saving: false });
+      await loadPayrollMembers();
+      await loadAvailablePayrollUsers();
+      loadPayrollData(payrollMonth, payrollYear, payrollWorkingDays);
+    } catch (err) {
+      console.error("Error adding staff to payroll:", err);
+      alert(err.message || 'Failed to add staff to payroll');
+      setAddStaffModal(prev => ({ ...prev, saving: false }));
+    }
+  };
+
+  const handleDeleteStaff = async (userName) => {
+    if (!window.confirm(`Are you sure you want to remove "${userName}" from payroll?\n\nThey will remain registered in Attendify, but will no longer appear on monthly payroll payouts.`)) return;
+    try {
+      await api.deletePayrollMember(userName);
+      setPayrollAlert({ text: `${userName} has been removed from payroll.`, type: 'success' });
+      await loadPayrollMembers();
+      await loadAvailablePayrollUsers();
+      loadPayrollData(payrollMonth, payrollYear, payrollWorkingDays);
+    } catch (err) {
+      console.error("Error removing staff from payroll:", err);
+      alert(err.message || 'Failed to remove staff from payroll');
+    }
+  };
+
+  const handleExportPayrollCsv = () => {
+    if (!payrollItems || payrollItems.length === 0) {
+      alert('No payroll records available to export for this period.');
+      return;
+    }
+    const headers = ['Employee Name', 'Designation', 'Monthly Salary', 'Working Days', 'Days Present', 'Half Days', 'Days Absent', 'Absent Deduction', 'Final Net Pay', 'Status'];
+    const rows = payrollItems.map(it => [
+      `"${it.user_name}"`,
+      `"${it.designation || 'Staff Member'}"`,
+      it.base_salary,
+      it.working_days,
+      it.present_days,
+      it.half_days,
+      it.absent_days,
+      it.lop_deduction,
+      it.net_pay,
+      it.status
+    ]);
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `Payroll_${getMonthName(payrollMonth)}_${payrollYear}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleOpenPayslip = (item) => {
@@ -581,10 +778,12 @@ export default function UnifiedAdminPanel() {
   };
 
   const filteredPayrollItems = payrollItems.filter(it =>
-    it.user_name.toLowerCase().includes(payrollSearch.toLowerCase())
+    it.user_name.toLowerCase().includes(payrollSearch.toLowerCase()) ||
+    (it.designation && it.designation.toLowerCase().includes(payrollSearch.toLowerCase()))
   );
   const filteredPayrollMembers = payrollMembers.filter(m =>
-    m.name.toLowerCase().includes(payrollSearch.toLowerCase())
+    m.name.toLowerCase().includes(payrollSearch.toLowerCase()) ||
+    (m.designation && m.designation.toLowerCase().includes(payrollSearch.toLowerCase()))
   );
 
   return (
@@ -599,7 +798,7 @@ export default function UnifiedAdminPanel() {
       {/* ==========================================================================
           LEFT SIDEBAR (RIVERO STYLE)
           ========================================================================== */}
-      <aside className={`modern-sidebar ${mobileMenuOpen ? 'open' : ''}`}>
+      <aside className={`modern-sidebar ${mobileMenuOpen ? 'open' : ''} ${sidebarCollapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-brand-row">
           <a
             href="#/app"
@@ -611,8 +810,33 @@ export default function UnifiedAdminPanel() {
               src={AMS}
               alt="Attendify"
               className="sidebar-brand-logo"
+              style={{ maxHeight: '30px', width: 'auto', objectFit: 'contain' }}
             />
           </a>
+
+          {/* Desktop collapse toggle button on right */}
+          <button
+            className="sidebar-collapse-btn"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <svg
+              className="collapse-chevron"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+
+          {/* Mobile close button */}
           <button
             className="sidebar-close-btn"
             onClick={() => setMobileMenuOpen(false)}
@@ -628,58 +852,61 @@ export default function UnifiedAdminPanel() {
         <nav className="sidebar-nav">
           <button
             className={`nav-item ${activeTab === 'overview' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('overview'); setMobileMenuOpen(false); }}
+            onClick={() => { setActiveTab('overview'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
+            title="Dashboard"
           >
             <DashboardHouseIcon size={20} />
-            Dashboard
+            <span className="nav-label">Dashboard</span>
           </button>
 
           <button
             className={`nav-item ${activeTab === 'attendance' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('attendance'); setMobileMenuOpen(false); }}
+            onClick={() => { setActiveTab('attendance'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
+            title="Attendance"
           >
             <AttendanceBadgeIcon size={20} />
-            Attendance
+            <span className="nav-label">Attendance</span>
           </button>
 
           <button
             className={`nav-item ${activeTab === 'mark-attendance' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('mark-attendance'); setMobileMenuOpen(false); }}
+            onClick={() => { setActiveTab('mark-attendance'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
+            title="Mark Attendance"
           >
             <ScanViewfinderIcon size={20} />
-            Mark Attendance
+            <span className="nav-label">Mark Attendance</span>
           </button>
 
           <button
             className={`nav-item ${activeTab === 'records' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('records'); setMobileMenuOpen(false); }}
+            onClick={() => { setActiveTab('records'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
+            title="Students / Records"
           >
             <StudentAvatarIcon size={20} />
-            Students / Records
+            <span className="nav-label">Students / Records</span>
           </button>
 
           <button
             className={`nav-item ${activeTab === 'payroll' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('payroll'); setMobileMenuOpen(false); }}
+            onClick={() => { setActiveTab('payroll'); setSidebarCollapsed(true); setMobileMenuOpen(false); }}
+            title="Payroll"
           >
             <PayrollWalletIcon size={20} />
-            Payroll
+            <span className="nav-label">Payroll</span>
           </button>
 
           <button
             className="nav-item"
             onClick={() => { setShowSettingsModal(true); setMobileMenuOpen(false); }}
+            title="Shift Settings"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-            Shift Settings
+            <ShiftSettingsIcon size={20} />
+            <span className="nav-label">Shift Settings</span>
           </button>
         </nav>
 
         <div className="sidebar-footer">
-          <div className="tenant-badge">
+          <div className="tenant-badge" title={user?.company_name || 'TARS Tech'}>
             <div className="tenant-avatar">
               {(user?.company_name || 'T')[0].toUpperCase()}
             </div>
@@ -689,13 +916,13 @@ export default function UnifiedAdminPanel() {
             </div>
           </div>
 
-          <button onClick={() => { logout(); setMobileMenuOpen(false); }} className="nav-item" style={{ color: '#EF4444' }}>
+          <button onClick={() => { logout(); setMobileMenuOpen(false); }} className="nav-item" style={{ color: '#EF4444' }} title="Logout">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
               <polyline points="16 17 21 12 16 7" />
               <line x1="21" y1="12" x2="9" y2="12" />
             </svg>
-            Logout
+            <span className="nav-label">Logout</span>
           </button>
         </div>
       </aside>
@@ -703,7 +930,7 @@ export default function UnifiedAdminPanel() {
       {/* ==========================================================================
           MAIN CONTENT AREA
           ========================================================================== */}
-      <main className="modern-main">
+      <main className={`modern-main ${sidebarCollapsed ? 'collapsed' : ''}`}>
         {/* TOP BAR */}
         <header className="modern-topbar">
           <div className="topbar-left">
@@ -757,68 +984,7 @@ export default function UnifiedAdminPanel() {
         </header>
 
         {/* CONTENT BODY */}
-        <div className="modern-content-body">
-          {/* Sub-header Navigation & Controls */}
-          <div className="controls-bar">
-            <div className="pill-tabs">
-              <button
-                className={`pill-tab ${activeTab === 'overview' ? 'active' : ''}`}
-                onClick={() => setActiveTab('overview')}
-              >
-                Overview
-              </button>
-              <button
-                className={`pill-tab ${activeTab === 'attendance' ? 'active' : ''}`}
-                onClick={() => setActiveTab('attendance')}
-              >
-                Live Roster
-              </button>
-              <button
-                className={`pill-tab ${activeTab === 'mark-attendance' ? 'active' : ''}`}
-                onClick={() => setActiveTab('mark-attendance')}
-              >
-                Camera Kiosk
-              </button>
-              <button
-                className={`pill-tab ${activeTab === 'records' ? 'active' : ''}`}
-                onClick={() => setActiveTab('records')}
-              >
-                Records
-              </button>
-              <button
-                className={`pill-tab ${activeTab === 'payroll' ? 'active' : ''}`}
-                onClick={() => setActiveTab('payroll')}
-              >
-                Payroll
-              </button>
-            </div>
-
-            <div className="action-buttons-group">
-              <button
-                className="btn-outline"
-                onClick={() => setShowAddUserModal(true)}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                Enroll Student
-              </button>
-
-              <button
-                className="btn-solid-primary"
-                onClick={handleDownloadExcel}
-                disabled={downloading}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                {downloading ? 'Exporting...' : 'Export all'}
-              </button>
-            </div>
-          </div>
+        <div className={`modern-content-body ${activeTab === 'payroll' ? 'payroll-page-body' : ''}`}>
 
           {/* ==========================================================================
               TAB 1: OVERVIEW (RIVERO DASHBOARD EXACT REPRODUCTION)
@@ -826,7 +992,7 @@ export default function UnifiedAdminPanel() {
           {activeTab === 'overview' && (
             <div>
               {/* KIOSK SHARE & ACCESS CONTROL BANNER */}
-              <div className="kiosk-share-banner">
+              {/* <div className="kiosk-share-banner">
                 <div className="kiosk-share-left">
                   <div className="kiosk-share-icon">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -927,7 +1093,7 @@ export default function UnifiedAdminPanel() {
                     </svg>
                   </a>
                 </div>
-              </div>
+              </div> */}
 
               {/* TOP ROW: Area Chart (Left) + Donut Gauge (Right) */}
               <div className="dashboard-grid-top">
@@ -1039,76 +1205,104 @@ export default function UnifiedAdminPanel() {
                   )}
                 </div>
 
-                {/* WIDGET 2: Member Attendance Donut Gauge */}
-                <div className="modern-card">
-                  <div className="card-header-flex">
-                    <div>
-                      <h3 className="card-title">Member Attendance</h3>
-                      <p className="card-subtitle">Active member attendance ratio</p>
-                    </div>
-                    <span className="link-see-all" onClick={() => setActiveTab('attendance')}>See All</span>
+                {/* WIDGET 2: Member Attendance Column with Action Buttons directly above it */}
+                <div className="dashboard-top-right-col">
+                  <div className="action-buttons-group dashboard-actions-above-member">
+                    <button
+                      className="btn-outline"
+                      onClick={() => setShowAddUserModal(true)}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                      </svg>
+                      Enroll Student
+                    </button>
+
+                    <button
+                      className="btn-solid-primary"
+                      onClick={handleDownloadExcel}
+                      disabled={downloading}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="7 10 12 15 17 10" />
+                        <line x1="12" y1="15" x2="12" y2="3" />
+                      </svg>
+                      {downloading ? 'Exporting...' : 'Export all'}
+                    </button>
                   </div>
 
-                  <div className="donut-gauge-wrap">
-                    <div className="donut-svg-box">
-                      <svg width="180" height="120" viewBox="0 0 180 120">
-                        {/* Background track */}
-                        <path
-                          d="M 25 100 A 65 65 0 0 1 155 100"
-                          fill="none"
-                          stroke="#F1F5F9"
-                          strokeWidth="14"
-                          strokeLinecap="round"
-                        />
-                        {/* Purple Arc (Present) - only if there are enrolled members and present students */}
-                        {totalStudents > 0 && presentStudents > 0 && (
-                          <path
-                            d={presentStudents === totalStudents
-                              ? "M 25 100 A 65 65 0 0 1 155 100"
-                              : "M 25 100 A 65 65 0 0 1 125 45"}
-                            fill="none"
-                            stroke="#5B50E5"
-                            strokeWidth="14"
-                            strokeLinecap="round"
-                          />
-                        )}
-                        {/* Yellow Arc (Absent) - only if there are enrolled members and absent students */}
-                        {totalStudents > 0 && absentStudents > 0 && (
-                          <path
-                            d={presentStudents === 0
-                              ? "M 25 100 A 65 65 0 0 1 155 100"
-                              : "M 132 50 A 65 65 0 0 1 155 100"}
-                            fill="none"
-                            stroke="#FFB800"
-                            strokeWidth="14"
-                            strokeLinecap="round"
-                          />
-                        )}
-                      </svg>
-
-                      <div className="donut-center-text">
-                        <span className="label">Total</span>
-                        <span className="number">{totalStudents}</span>
+                  <div className="modern-card member-attendance-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">Member Attendance</h3>
+                        <p className="card-subtitle">Active member attendance ratio</p>
                       </div>
+                      <span className="link-see-all" onClick={() => setActiveTab('attendance')}>See All</span>
                     </div>
 
-                    <div className="donut-legend-flex">
-                      <div className="legend-item">
-                        <span className="dot-indicator" style={{ backgroundColor: '#5B50E5' }}></span>
-                        <div>
-                          <div className="main">{presentStudents} Present</div>
-                          <div className="sub">
-                            {totalStudents > 0 ? `${Math.round((presentStudents / totalStudents) * 100)}% active today` : '0% active'}
-                          </div>
+                    <div className="donut-gauge-wrap">
+                      <div className="donut-svg-box">
+                        <svg width="180" height="120" viewBox="0 0 180 120">
+                          {/* Background track */}
+                          <path
+                            d="M 25 100 A 65 65 0 0 1 155 100"
+                            fill="none"
+                            stroke="#F1F5F9"
+                            strokeWidth="14"
+                            strokeLinecap="round"
+                          />
+                          {/* Purple Arc (Present) - only if there are enrolled members and present students */}
+                          {totalStudents > 0 && presentStudents > 0 && (
+                            <path
+                              d={presentStudents === totalStudents
+                                ? "M 25 100 A 65 65 0 0 1 155 100"
+                                : "M 25 100 A 65 65 0 0 1 125 45"}
+                              fill="none"
+                              stroke="#5B50E5"
+                              strokeWidth="14"
+                              strokeLinecap="round"
+                            />
+                          )}
+                          {/* Yellow Arc (Absent) - only if there are enrolled members and absent students */}
+                          {totalStudents > 0 && absentStudents > 0 && (
+                            <path
+                              d={presentStudents === 0
+                                ? "M 25 100 A 65 65 0 0 1 155 100"
+                                : "M 132 50 A 65 65 0 0 1 155 100"}
+                              fill="none"
+                              stroke="#FFB800"
+                              strokeWidth="14"
+                              strokeLinecap="round"
+                            />
+                          )}
+                        </svg>
+
+                        <div className="donut-center-text">
+                          <span className="label">Total</span>
+                          <span className="number">{totalStudents}</span>
                         </div>
                       </div>
 
-                      <div className="legend-item">
-                        <span className="dot-indicator" style={{ backgroundColor: '#FFB800' }}></span>
-                        <div>
-                          <div className="main">{absentStudents} Absent</div>
-                          <div className="sub">
-                            {totalStudents > 0 ? `${Math.round((absentStudents / totalStudents) * 100)}% absent today` : '0% absent'}
+                      <div className="donut-legend-flex">
+                        <div className="legend-item">
+                          <span className="dot-indicator" style={{ backgroundColor: '#5B50E5' }}></span>
+                          <div>
+                            <div className="main">{presentStudents} Present</div>
+                            <div className="sub">
+                              {totalStudents > 0 ? `${Math.round((presentStudents / totalStudents) * 100)}% active today` : '0% active'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="legend-item">
+                          <span className="dot-indicator" style={{ backgroundColor: '#FFB800' }}></span>
+                          <div>
+                            <div className="main">{absentStudents} Absent</div>
+                            <div className="sub">
+                              {totalStudents > 0 ? `${Math.round((absentStudents / totalStudents) * 100)}% absent today` : '0% absent'}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1343,6 +1537,11 @@ export default function UnifiedAdminPanel() {
                           <div className="status-date-sub">
                             {r.date || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
                           </div>
+                          {r.location_status && (
+                            <div style={{ fontSize: '0.68rem', color: '#16A34A', fontWeight: '600', marginTop: '3px' }}>
+                              📍 {r.location_status}
+                            </div>
+                          )}
                         </div>
 
                         {/* Col 5: Action Button */}
@@ -1536,7 +1735,7 @@ export default function UnifiedAdminPanel() {
 
               <p style={{ marginTop: '8px', fontSize: '0.82rem', color: '#64748B' }}>{webcamStatus}</p>
               {recognizedName && (
-                <div style={{ marginTop: '4px', color: '#10B981', fontWeight: '700', fontSize: '0.95rem' }}>
+                <div style={{ marginTop: '4px', color: '#10B981', fontWeight: '400', fontSize: '0.95rem' }}>
                   {recognizedName}
                 </div>
               )}
@@ -1643,282 +1842,464 @@ export default function UnifiedAdminPanel() {
               TAB 5: PAYROLL & COMPENSATION INTEGRATION
               ========================================================================== */}
           {activeTab === 'payroll' && (
-            <div className="payroll-container">
-              {/* Payroll Sub-Navigation Tabs */}
-              <div className="payroll-subnav">
-                <button
-                  type="button"
-                  className={`payroll-subnav-btn ${payrollSubTab === 'run' ? 'active' : ''}`}
-                  onClick={() => setPayrollSubTab('run')}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="4" y="2" width="16" height="20" rx="2" />
-                    <line x1="8" y1="6" x2="16" y2="6" />
-                    <line x1="16" y1="14" x2="16" y2="18" />
-                    <path d="M16 10h.01M12 10h.01M8 10h.01M12 14h.01M8 14h.01M12 18h.01M8 18h.01" />
-                  </svg>
-                  Monthly Run & Calculation
-                </button>
+            <div className="payroll-layout-wrapper">
+              {/* Vertical Secondary Sub-Sidebar (Attached flush to left collapsed outer sidebar) */}
+              <aside className="payroll-secondary-sidebar">
+                <div className="payroll-secondary-header">
+                  <div className="payroll-sec-badge">Payroll Management</div>
+                  {/* <h3 className="payroll-sec-title">Management</h3> */}
+                </div>
 
-                <button
-                  type="button"
-                  className={`payroll-subnav-btn ${payrollSubTab === 'salaries' ? 'active' : ''}`}
-                  onClick={() => setPayrollSubTab('salaries')}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-                  </svg>
-                  Base Salary Setup
-                </button>
-
-                <button
-                  type="button"
-                  className={`payroll-subnav-btn ${payrollSubTab === 'history' ? 'active' : ''}`}
-                  onClick={() => setPayrollSubTab('history')}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <polyline points="12 6 12 12 16 14" />
-                  </svg>
-                  Finalized History
-                </button>
-              </div>
-
-              {/* Alert Notification */}
-              {payrollAlert.text && (
-                <div
-                  style={{
-                    padding: '12px 18px',
-                    borderRadius: '12px',
-                    fontSize: '0.86rem',
-                    fontWeight: 500,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    background: payrollAlert.type === 'error' ? '#FEF2F2' : '#F0FDF4',
-                    border: `1px solid ${payrollAlert.type === 'error' ? '#FECACA' : '#BBF7D0'}`,
-                    color: payrollAlert.type === 'error' ? '#B91C1C' : '#15803D'
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    {payrollAlert.type === 'error' ? (
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                      </svg>
-                    ) : (
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
-                      </svg>
-                    )}
-                    <span>{payrollAlert.text}</span>
-                  </div>
+                <nav className="payroll-secondary-nav">
                   <button
                     type="button"
-                    onClick={() => setPayrollAlert({ text: '', type: '' })}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 0 }}
+                    className={`payroll-sec-nav-item ${payrollSubTab === 'payout' ? 'active' : ''}`}
+                    onClick={() => setPayrollSubTab('payout')}
+                    title="Monthly Payout & Attendance"
                   >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="2" y="4" width="20" height="16" rx="2" />
+                      <line x1="12" y1="8" x2="12" y2="16" />
+                      <line x1="8" y1="12" x2="16" y2="12" />
                     </svg>
+                    <span className="payroll-sec-label">Monthly Payout</span>
                   </button>
-                </div>
-              )}
 
-              {/* -------------------------------------------------------------
-                  SUBTAB 1: MONTHLY RUN & BIOMETRIC CALCULATION
-                  ------------------------------------------------------------- */}
-              {payrollSubTab === 'run' && (
-                <>
-                  {/* Controls & Period Selector Bar */}
-                  <div className="payroll-filter-bar">
-                    <div className="payroll-controls-left">
-                      <div className="payroll-control-group">
-                        <label className="payroll-control-label">Month:</label>
-                        <select
-                          className="payroll-select"
-                          value={payrollMonth}
-                          onChange={(e) => setPayrollMonth(parseInt(e.target.value, 10))}
-                        >
-                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => (
-                            <option key={m} value={m}>{getMonthName(m)}</option>
-                          ))}
-                        </select>
-                      </div>
+                  <button
+                    type="button"
+                    className={`payroll-sec-nav-item ${payrollSubTab === 'staff' ? 'active' : ''}`}
+                    onClick={() => setPayrollSubTab('staff')}
+                    title="Staff & Salary Configuration"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                    <span className="payroll-sec-label">Staff & Salary</span>
+                    {payrollMembers.length > 0 && (
+                      <span className="payroll-sec-count">{payrollMembers.length}</span>
+                    )}
+                  </button>
+                </nav>
 
-                      <div className="payroll-control-group">
-                        <label className="payroll-control-label">Year:</label>
-                        <select
-                          className="payroll-select"
-                          value={payrollYear}
-                          onChange={(e) => setPayrollYear(parseInt(e.target.value, 10))}
-                        >
-                          {[2024, 2025, 2026, 2027].map(y => (
-                            <option key={y} value={y}>{y}</option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="payroll-control-group">
-                        <label className="payroll-control-label">Working Days:</label>
-                        <input
-                          type="number"
-                          className="payroll-input"
-                          style={{ width: '70px' }}
-                          min="1"
-                          max="31"
-                          value={payrollWorkingDays}
-                          onChange={(e) => setPayrollWorkingDays(Math.max(1, parseInt(e.target.value, 10) || 26))}
-                        />
-                      </div>
+                <div className="payroll-secondary-footer">
+                  <div className="tenant-badge" style={{ cursor: 'default' }}>
+                    <div className="tenant-avatar" style={{ background: '#EEF2FF', color: '#6857DF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                        <circle cx="9" cy="7" r="4" />
+                      </svg>
                     </div>
-
-                    <div className="payroll-controls-right">
-                      <button
-                        type="button"
-                        className="btn-outline"
-                        onClick={() => loadPayrollData(payrollMonth, payrollYear, payrollWorkingDays)}
-                        disabled={payrollLoading}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="23 4 23 10 17 10" />
-                          <polyline points="1 20 1 14 7 14" />
-                          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-                        </svg>
-                        {payrollLoading ? 'Calculating...' : 'Recalculate'}
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn-solid-primary"
-                        onClick={handleFinalizePayroll}
-                        disabled={payrollFinalizing || !payrollItems.length || payrollSummary?.is_locked}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
-                      >
-                        {payrollSummary?.is_locked ? (
-                          <>
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                            </svg>
-                            Locked & Approved
-                          </>
-                        ) : (
-                          <>
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                            {payrollFinalizing ? 'Finalizing...' : 'Approve & Finalize Month'}
-                          </>
-                        )}
-                      </button>
+                    <div className="tenant-info">
+                      <div className="name">{payrollMembers.length} Staff Configured</div>
+                      <div className="role">Active Biometrics</div>
                     </div>
                   </div>
+                </div>
+              </aside>
 
-                  {/* Top KPI Summary Cards */}
-                  <div className="payroll-kpi-grid">
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-icon purple">
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="2" y="6" width="20" height="15" rx="3" />
-                          <path d="M6 6V4.5A2.5 2.5 0 0 1 8.5 2h7A2.5 2.5 0 0 1 18 4.5V6" />
-                          <circle cx="16" cy="14" r="1.5" />
+              {/* Main Content Area */}
+              <div className="payroll-main-panel">
+                {/* Alert Notification */}
+                {payrollAlert.text && (
+                  <div
+                    style={{
+                      padding: '12px 18px',
+                      borderRadius: '12px',
+                      fontSize: '0.86rem',
+                      fontWeight: 500,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      background: payrollAlert.type === 'error' ? '#FEF2F2' : '#F0FDF4',
+                      border: `1px solid ${payrollAlert.type === 'error' ? '#FECACA' : '#BBF7D0'}`,
+                      color: payrollAlert.type === 'error' ? '#B91C1C' : '#15803D'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      {payrollAlert.type === 'error' ? (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
                         </svg>
-                      </div>
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">Total Net Payout</span>
-                        <span className="payroll-kpi-val">
-                          {formatCurrency(payrollSummary?.total_payout || 0)}
-                        </span>
-                      </div>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" />
+                        </svg>
+                      )}
+                      <span>{payrollAlert.text}</span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setPayrollAlert({ text: '', type: '' })}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 0 }}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                      </svg>
+                    </button>
+                  </div>
+                )}
 
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-icon blue">
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                          <circle cx="9" cy="7" r="4" />
-                          <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-                          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-                        </svg>
-                      </div>
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">Salaried Members</span>
-                        <span className="payroll-kpi-val">
-                          {payrollSummary?.total_employees || payrollItems.length} Staff
-                        </span>
-                      </div>
-                    </div>
+                {/* -------------------------------------------------------------
+                  VIEW 1: MONTHLY PAYOUT DISBURSEMENT
+                  ------------------------------------------------------------- */}
+                {payrollSubTab === 'payout' && (
+                  <>
+                    {/* Controls & Period Selector Bar */}
+                    <div className="payroll-filter-bar">
+                      <div className="payroll-controls-left">
+                        <div className="payroll-control-group">
+                          <label className="payroll-control-label">Month:</label>
+                          <CustomPayrollSelect
+                            value={payrollMonth}
+                            onChange={(m) => setPayrollMonth(m)}
+                            minWidth="140px"
+                            options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => ({
+                              value: m,
+                              label: getMonthName(m)
+                            }))}
+                          />
+                        </div>
 
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-icon green">
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                          <polyline points="22 4 12 14.01 9 11.01" />
-                        </svg>
-                      </div>
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">Avg Attendance Rate</span>
-                        <span className="payroll-kpi-val">
-                          {payrollSummary?.avg_attendance_rate || 0}%
-                        </span>
-                      </div>
-                    </div>
+                        <div className="payroll-control-group">
+                          <label className="payroll-control-label">Year:</label>
+                          <CustomPayrollSelect
+                            value={payrollYear}
+                            onChange={(y) => setPayrollYear(y)}
+                            minWidth="95px"
+                            options={[2024, 2025, 2026, 2027].map(y => ({
+                              value: y,
+                              label: y.toString()
+                            }))}
+                          />
+                        </div>
 
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-icon amber">
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                        </svg>
+                        <div className="payroll-control-group">
+                          <label className="payroll-control-label">Working Days:</label>
+                          <input
+                            type="number"
+                            className="payroll-input"
+                            style={{ width: '70px' }}
+                            min="1"
+                            max="31"
+                            value={payrollWorkingDays}
+                            onChange={(e) => setPayrollWorkingDays(Math.max(1, parseInt(e.target.value, 10) || 26))}
+                          />
+                        </div>
                       </div>
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">Run Status</span>
-                        <div>
+
+                      <div className="payroll-controls-right">
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          onClick={handleExportPayrollCsv}
+                          disabled={!payrollItems.length}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                          title="Download CSV for Accountant or Excel"
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                            <polyline points="7 10 12 15 17 10" />
+                            <line x1="12" y1="15" x2="12" y2="3" />
+                          </svg>
+                          Export CSV
+                        </button>
+
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          onClick={() => loadPayrollData(payrollMonth, payrollYear, payrollWorkingDays)}
+                          disabled={payrollLoading}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="23 4 23 10 17 10" />
+                            <polyline points="1 20 1 14 7 14" />
+                            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                          </svg>
+                          {payrollLoading ? 'Calculating...' : 'Recalculate'}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="btn-solid-primary"
+                          onClick={handleFinalizePayroll}
+                          disabled={payrollFinalizing || !payrollItems.length || payrollSummary?.is_locked}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                        >
                           {payrollSummary?.is_locked ? (
-                            <span className="payroll-status-badge approved">
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                            <>
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                              </svg>
+                              Locked & Finalized
+                            </>
+                          ) : (
+                            <>
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                                 <polyline points="20 6 9 17 4 12" />
                               </svg>
-                              Approved & Locked
-                            </span>
-                          ) : (
-                            <span className="payroll-status-badge calculated">
-                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
-                              </svg>
-                              Draft (Calculated)
-                            </span>
+                              {payrollFinalizing ? 'Finalizing...' : 'Finalize & Approve'}
+                            </>
                           )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Top KPI Summary Cards */}
+                    <div className="payroll-kpi-grid">
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Total Net Payout</span>
+                          <span className="payroll-kpi-val">
+                            {formatCurrency(payrollSummary?.total_payout || 0)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Salaried Staff</span>
+                          <span className="payroll-kpi-val">
+                            {payrollSummary?.total_employees || payrollItems.length} Active
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Avg Attendance Rate</span>
+                          <span className="payroll-kpi-val">
+                            {payrollSummary?.avg_attendance_rate || 0}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Month Status</span>
+                          <div>
+                            {payrollSummary?.is_locked ? (
+                              <span className="payroll-status-badge approved">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                                Approved & Locked
+                              </span>
+                            ) : (
+                              <span className="payroll-status-badge calculated">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
+                                </svg>
+                                Active Draft
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Main Payroll Roster Breakdown Table */}
+                    {/* Main Payroll Roster Table */}
+                    <div className="modern-card">
+                      <div className="card-header-flex">
+                        <div>
+                          <h3 className="card-title">
+                            Monthly Attendance-Linked Payout ({filteredPayrollItems.length})
+                          </h3>
+                          <p className="card-subtitle">
+                            Automated payout calculated strictly from facial biometric punches for {getMonthName(payrollMonth)} {payrollYear}
+                          </p>
+                        </div>
+
+                        <div className="member-search-wrap">
+                          <svg className="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="11" cy="11" r="8" />
+                            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                          </svg>
+                          <input
+                            type="text"
+                            className="member-search-input"
+                            placeholder="Search staff, employee, intern..."
+                            value={payrollSearch}
+                            onChange={(e) => setPayrollSearch(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="table-responsive">
+                        <table className="roster-table payroll-table">
+                          <thead>
+                            <tr>
+                              <th>Staff Member</th>
+                              <th>Designation</th>
+                              <th>Monthly Salary</th>
+                              <th>Days Present</th>
+                              <th>Absent Deduction</th>
+                              <th>Net Payable</th>
+                              <th>Status</th>
+                              <th style={{ textAlign: 'right' }}>Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredPayrollItems.map((item) => (
+                              <tr key={item.user_name}>
+                                <td>
+                                  <div className="member-cell">
+                                    <div className="avatar">{item.user_name[0]}</div>
+                                    <div>
+                                      <div className="name">{item.user_name}</div>
+                                      <div className="sub">{user?.company_name || 'Staff Member'}</div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td>
+                                  <span style={{
+                                    display: 'inline-block',
+                                    padding: '3px 9px',
+                                    borderRadius: '6px',
+                                    // background: '#F1F5F9',
+                                    color: '#475569',
+                                    fontSize: '0.78rem',
+                                    fontWeight: 500
+                                  }}>
+                                    {item.designation || 'Staff Member'}
+                                  </span>
+                                </td>
+                                <td className="payroll-num">
+                                  {formatCurrency(item.base_salary)}
+                                </td>
+                                <td className="payroll-num">
+                                  <span style={{ color: '#15803D', fontWeight: 600 }}>{item.present_days}</span>
+                                  <span style={{ color: '#94A3B8', fontSize: '0.8rem' }}> / {item.working_days}d</span>
+                                  {item.half_days > 0 && (
+                                    <div style={{ fontSize: '0.72rem', color: '#D97706' }}>({item.half_days} half-day)</div>
+                                  )}
+                                </td>
+                                <td className="payroll-num lop">
+                                  {item.lop_deduction > 0 ? `-${formatCurrency(item.lop_deduction)}` : '₹0.00'}
+                                </td>
+                                <td className="payroll-num net">
+                                  {formatCurrency(item.net_pay)}
+                                </td>
+                                <td>
+                                  {item.status === 'Approved' ? (
+                                    <span className="payroll-status-badge approved">Approved</span>
+                                  ) : (
+                                    <span className="payroll-status-badge calculated">Calculated</span>
+                                  )}
+                                </td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'inline-flex', gap: '8px', justifyContent: 'flex-end' }}>
+                                    <button
+                                      type="button"
+                                      className="payroll-btn-action payslip"
+                                      onClick={() => handleOpenPayslip(item)}
+                                      title="View Branded Payslip"
+                                    >
+                                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                        <polyline points="14 2 14 8 20 8" />
+                                        <line x1="16" y1="13" x2="8" y2="13" />
+                                        <line x1="16" y1="17" x2="8" y2="17" />
+                                      </svg>
+                                      View Payslip
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+
+                            {filteredPayrollItems.length === 0 && (
+                              <tr className="payroll-empty-row">
+                                <td colSpan="8" style={{ textAlign: 'center', padding: '80px 24px 85px 24px', background: 'transparent' }}>
+                                  {payrollLoading ? (
+                                    <div style={{ color: '#64748B' }}>Calculating payroll from attendance logs...</div>
+                                  ) : payrollMembers.length === 0 ? (
+                                    <div style={{ padding: '8px 0' }}>
+                                      <h4 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#1E293B', marginBottom: '8px', marginTop: '0' }}>
+                                        No Staff Members on Payroll Yet
+                                      </h4>
+                                      <p style={{ fontSize: '0.84rem', color: '#64748B', maxWidth: '440px', margin: '0 auto 24px', lineHeight: 1.6 }}>
+                                        Enrolled students and users are not placed on payroll automatically. Add your paid faculty or staff in <strong>Staff & Salary Setup</strong> to start tracking compensation.
+                                      </p>
+                                      <button
+                                        type="button"
+                                        className="btn-solid-primary"
+                                        onClick={() => setPayrollSubTab('staff')}
+                                        style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 20px' }}
+                                      >
+                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                          <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                                        </svg>
+                                        Go to Staff & Salary Setup
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div style={{ color: '#94A3B8' }}>
+                                      No staff records match your search query "{payrollSearch}".
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {/* -------------------------------------------------------------
+                  VIEW 2: STAFF & SALARY SETUP
+                  ------------------------------------------------------------- */}
+                {payrollSubTab === 'staff' && (
                   <div className="modern-card">
                     <div className="card-header-flex">
                       <div>
-                        <h3 className="card-title">
-                          Attendance-Linked Payroll Roster ({filteredPayrollItems.length})
-                        </h3>
+                        <h3 className="card-title">Staff Members on Payroll ({filteredPayrollMembers.length})</h3>
                         <p className="card-subtitle">
-                          100% automated calculation derived from facial biometric punches for {getMonthName(payrollMonth)} {payrollYear}
+                          Select which registered members are paid staff and set their monthly compensation. Regular students are excluded.
                         </p>
                       </div>
 
-                      <div className="member-search-wrap">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                          <circle cx="11" cy="11" r="8" />
-                          <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                        </svg>
-                        <input
-                          type="text"
-                          className="member-search-input"
-                          placeholder="Search employee..."
-                          value={payrollSearch}
-                          onChange={(e) => setPayrollSearch(e.target.value)}
-                        />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div className="member-search-wrap">
+                          <svg className="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="11" cy="11" r="8" />
+                            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                          </svg>
+                          <input
+                            type="text"
+                            className="member-search-input"
+                            placeholder="Search staff, employee, intern..."
+                            value={payrollSearch}
+                            onChange={(e) => setPayrollSearch(e.target.value)}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          className="btn-solid-primary"
+                          onClick={() => {
+                            loadAvailablePayrollUsers();
+                            setAddStaffModal({
+                              open: true,
+                              userName: availablePayrollUsers[0] || '',
+                              designation: 'Faculty / Staff',
+                              baseSalary: 25000,
+                              saving: false
+                            });
+                          }}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap' }}
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                          </svg>
+                          Add Staff to Payroll
+                        </button>
                       </div>
                     </div>
 
@@ -1926,90 +2307,117 @@ export default function UnifiedAdminPanel() {
                       <table className="roster-table payroll-table">
                         <thead>
                           <tr>
-                            <th>Employee Name</th>
-                            <th>Base Monthly</th>
-                            <th>Working Days</th>
-                            <th>Present</th>
-                            <th>Half Days</th>
-                            <th>Absent (LOP)</th>
-                            <th>LOP Deduction</th>
-                            <th>Net Payable</th>
-                            <th>Status</th>
+                            <th>Staff Member</th>
+                            <th>Designation / Role</th>
+                            <th>Monthly Base Salary</th>
+                            <th>Standard Daily Rate (26d)</th>
                             <th style={{ textAlign: 'right' }}>Actions</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredPayrollItems.map((item) => (
-                            <tr key={item.user_name}>
+                          {filteredPayrollMembers.map((m) => (
+                            <tr key={m.name}>
                               <td>
                                 <div className="member-cell">
-                                  <div className="avatar">{item.user_name[0]}</div>
+                                  <div className="avatar">{m.name[0]}</div>
                                   <div>
-                                    <div className="name">{item.user_name}</div>
-                                    <div className="sub">{user?.company_name || 'Staff Member'}</div>
+                                    <div className="name">{m.name}</div>
+                                    <div className="sub">{user?.company_name || 'Enrolled Staff'}</div>
                                   </div>
                                 </div>
                               </td>
-                              <td className="payroll-num">
-                                {formatCurrency(item.base_salary)}
-                              </td>
-                              <td className="payroll-num">
-                                {item.working_days} d
-                              </td>
-                              <td className="payroll-num">
-                                <span style={{ color: '#15803D' }}>{item.present_days} d</span>
-                              </td>
-                              <td className="payroll-num">
-                                <span style={{ color: item.half_days > 0 ? '#D97706' : '#64748B' }}>
-                                  {item.half_days}
-                                </span>
-                              </td>
-                              <td className="payroll-num">
-                                <span style={{ color: item.absent_days > 0 ? '#EF4444' : '#64748B' }}>
-                                  {item.absent_days} d
-                                </span>
-                              </td>
-                              <td className="payroll-num lop">
-                                {item.lop_deduction > 0 ? `-${formatCurrency(item.lop_deduction)}` : '₹0.00'}
-                              </td>
-                              <td className="payroll-num net">
-                                {formatCurrency(item.net_pay)}
-                              </td>
                               <td>
-                                {item.status === 'Approved' ? (
-                                  <span className="payroll-status-badge approved">Approved</span>
-                                ) : (
-                                  <span className="payroll-status-badge calculated">Calculated</span>
-                                )}
+                                <span style={{
+                                  display: 'inline-block',
+                                  padding: '3px 9px',
+                                  borderRadius: '6px',
+                                  background: '#EEF2FF',
+                                  color: '#6857DF',
+                                  fontSize: '0.80rem',
+                                  fontWeight: 500
+                                }}>
+                                  {m.designation || 'Staff Member'}
+                                </span>
+                              </td>
+                              <td className="payroll-num">
+                                {formatCurrency(m.base_salary)}
+                              </td>
+                              <td className="payroll-num" style={{ color: '#64748B' }}>
+                                ~{formatCurrency(m.base_salary / 26)} / day
                               </td>
                               <td style={{ textAlign: 'right' }}>
                                 <div style={{ display: 'inline-flex', gap: '8px', justifyContent: 'flex-end' }}>
                                   <button
                                     type="button"
-                                    className="payroll-btn-action payslip"
-                                    onClick={() => handleOpenPayslip(item)}
-                                    title="View Branded Payslip"
+                                    className="payroll-btn-action edit-salary"
+                                    onClick={() => setSalaryEditModal({
+                                      open: true,
+                                      userName: m.name,
+                                      designation: m.designation || 'Staff Member',
+                                      baseSalary: m.base_salary,
+                                      saving: false
+                                    })}
                                   >
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                      <polyline points="14 2 14 8 20 8" />
-                                      <line x1="16" y1="13" x2="8" y2="13" />
-                                      <line x1="16" y1="17" x2="8" y2="17" />
+                                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
                                     </svg>
-                                    View Payslip
+                                    Edit Salary
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    className="payroll-btn-action remove-staff"
+                                    onClick={() => handleDeleteStaff(m.name)}
+                                    title="Remove from payroll"
+                                  >
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                      <polyline points="3 6 5 6 21 6" />
+                                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                    </svg>
+                                    Remove
                                   </button>
                                 </div>
                               </td>
                             </tr>
                           ))}
 
-                          {filteredPayrollItems.length === 0 && (
-                            <tr>
-                              <td colSpan="10" style={{ textAlign: 'center', padding: '40px 0', color: '#94A3B8' }}>
-                                {payrollLoading ? (
-                                  'Calculating payroll from biometric logs...'
+                          {filteredPayrollMembers.length === 0 && (
+                            <tr className="payroll-empty-row">
+                              <td colSpan="5" style={{ textAlign: 'center', padding: '80px 24px 85px 24px', background: 'transparent' }}>
+                                {payrollMembers.length === 0 ? (
+                                  <div style={{ padding: '8px 0' }}>
+                                    <h4 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#1E293B', marginBottom: '8px', marginTop: '0' }}>
+                                      No Staff Configured on Payroll
+                                    </h4>
+                                    <p style={{ fontSize: '0.84rem', color: '#64748B', maxWidth: '440px', margin: '0 auto 24px', lineHeight: 1.6 }}>
+                                      Regular students and members are not charged or salaried. Click below button to pick an employee and configure their monthly salary.
+                                    </p>
+                                    <button
+                                      type="button"
+                                      className="btn-solid-primary"
+                                      onClick={() => {
+                                        loadAvailablePayrollUsers();
+                                        setAddStaffModal({
+                                          open: true,
+                                          userName: availablePayrollUsers[0] || '',
+                                          designation: 'Faculty / Staff',
+                                          baseSalary: 25000,
+                                          saving: false
+                                        });
+                                      }}
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 20px' }}
+                                    >
+                                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                        <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                                      </svg>
+                                      Add Staff to Payroll
+                                    </button>
+                                  </div>
                                 ) : (
-                                  'No employees or attendance records found for this period. Click "Recalculate" or ensure students are enrolled.'
+                                  <div style={{ color: '#94A3B8' }}>
+                                    No staff records match your search query "{payrollSearch}".
+                                  </div>
                                 )}
                               </td>
                             </tr>
@@ -2018,194 +2426,8 @@ export default function UnifiedAdminPanel() {
                       </table>
                     </div>
                   </div>
-                </>
-              )}
-
-              {/* -------------------------------------------------------------
-                  SUBTAB 2: BASE SALARY SETUP PER EMPLOYEE
-                  ------------------------------------------------------------- */}
-              {payrollSubTab === 'salaries' && (
-                <div className="modern-card">
-                  <div className="card-header-flex">
-                    <div>
-                      <h3 className="card-title">Employee Base Salary Configurations</h3>
-                      <p className="card-subtitle">
-                        Configure base monthly compensation & stipends used in 1-click biometric payroll calculations
-                      </p>
-                    </div>
-
-                    <div className="member-search-wrap">
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="11" cy="11" r="8" />
-                        <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                      </svg>
-                      <input
-                        type="text"
-                        className="member-search-input"
-                        placeholder="Search employee..."
-                        value={payrollSearch}
-                        onChange={(e) => setPayrollSearch(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="table-responsive">
-                    <table className="roster-table payroll-table">
-                      <thead>
-                        <tr>
-                          <th>Employee Name</th>
-                          <th>Base Monthly Salary</th>
-                          <th>Standard Daily Rate (26d)</th>
-                          <th style={{ textAlign: 'right' }}>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredPayrollMembers.map((m) => (
-                          <tr key={m.name}>
-                            <td>
-                              <div className="member-cell">
-                                <div className="avatar">{m.name[0]}</div>
-                                <div>
-                                  <div className="name">{m.name}</div>
-                                  <div className="sub">{user?.company_name || 'Enrolled Staff'}</div>
-                                </div>
-                              </div>
-                            </td>
-                            <td className="payroll-num">
-                              {formatCurrency(m.base_salary)}
-                            </td>
-                            <td className="payroll-num" style={{ color: '#64748B' }}>
-                              {formatCurrency(m.base_salary / 26)} / day
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <button
-                                type="button"
-                                className="payroll-btn-action edit-salary"
-                                onClick={() => setSalaryEditModal({ open: true, userName: m.name, baseSalary: m.base_salary, saving: false })}
-                              >
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                                </svg>
-                                Edit Salary
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-
-                        {filteredPayrollMembers.length === 0 && (
-                          <tr>
-                            <td colSpan="4" style={{ textAlign: 'center', padding: '36px 0', color: '#94A3B8' }}>
-                              No enrolled members found. Enroll members in the Records tab to configure salaries.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* -------------------------------------------------------------
-                  SUBTAB 3: FINALIZED HISTORICAL RUNS
-                  ------------------------------------------------------------- */}
-              {payrollSubTab === 'history' && (
-                <div className="modern-card">
-                  <div className="card-header-flex">
-                    <div>
-                      <h3 className="card-title">Past Finalized Payroll Runs</h3>
-                      <p className="card-subtitle">
-                        Historical locked records of approved disbursements and verified payslips
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="btn-outline"
-                      onClick={loadPayrollHistory}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="23 4 23 10 17 10" />
-                        <polyline points="1 20 1 14 7 14" />
-                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-                      </svg>
-                      Refresh History
-                    </button>
-                  </div>
-
-                  <div className="table-responsive">
-                    <table className="roster-table payroll-table">
-                      <thead>
-                        <tr>
-                          <th>Pay Period</th>
-                          <th>Total Staff</th>
-                          <th>Gross Payout</th>
-                          <th>LOP Deductions</th>
-                          <th>Net Disbursed</th>
-                          <th>Processed Date</th>
-                          <th>Status</th>
-                          <th style={{ textAlign: 'right' }}>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {payrollHistory.map((h) => (
-                          <tr key={h.id}>
-                            <td style={{ fontWeight: 600, color: '#1E293B' }}>
-                              {getMonthName(h.month)} {h.year}
-                            </td>
-                            <td className="payroll-num">
-                              {h.total_employees} Employees
-                            </td>
-                            <td className="payroll-num">
-                              {formatCurrency(h.total_gross)}
-                            </td>
-                            <td className="payroll-num lop">
-                              -{formatCurrency(h.total_deductions)}
-                            </td>
-                            <td className="payroll-num net">
-                              {formatCurrency(h.total_net)}
-                            </td>
-                            <td style={{ fontSize: '0.8rem', color: '#64748B' }}>
-                              {h.processed_at ? new Date(h.processed_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Approved'}
-                            </td>
-                            <td>
-                              <span className="payroll-status-badge approved">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                  <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                                {h.status}
-                              </span>
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <button
-                                type="button"
-                                className="payroll-btn-action payslip"
-                                onClick={() => {
-                                  setPayrollMonth(h.month);
-                                  setPayrollYear(h.year);
-                                  setPayrollSubTab('run');
-                                  loadPayrollData(h.month, h.year, payrollWorkingDays);
-                                }}
-                              >
-                                Review Run
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-
-                        {payrollHistory.length === 0 && (
-                          <tr>
-                            <td colSpan="8" style={{ textAlign: 'center', padding: '36px 0', color: '#94A3B8' }}>
-                              No finalized payroll runs recorded yet. Finalize this month's payroll to create historical archives.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -2418,7 +2640,7 @@ export default function UnifiedAdminPanel() {
 
               {/* Dedicated Kiosk Portal Configuration */}
               <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
-                <div style={{ fontSize: '0.86rem', fontWeight: '700', color: '#1E293B', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#EEF2FF', color: '#6857DF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
@@ -2459,7 +2681,7 @@ export default function UnifiedAdminPanel() {
                         maxLength="6"
                         value={kioskInfo.kiosk_pin}
                         onChange={(e) => setKioskInfo({ ...kioskInfo, kiosk_pin: e.target.value.replace(/\D/g, '') })}
-                        style={{ flex: 1, padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', letterSpacing: '3px', fontWeight: '700', fontSize: '0.92rem' }}
+                        style={{ flex: 1, padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', letterSpacing: '3px', fontWeight: '400', fontSize: '0.92rem' }}
                         placeholder="123456"
                       />
                       <button
@@ -2473,6 +2695,153 @@ export default function UnifiedAdminPanel() {
                         {regeneratingPin ? '...' : 'Regen'}
                       </button>
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Office Geofencing Configuration */}
+              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
+                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#F0FDF4', color: '#16A34A', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z"></path>
+                      <circle cx="12" cy="10" r="3"></circle>
+                    </svg>
+                  </div>
+                  Office Geofencing (100% Free GPS)
+                </div>
+                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 10px 0' }}>
+                  Prevent punches from home. Employees outside your office perimeter will be rejected automatically.
+                </p>
+
+                <div style={{ marginBottom: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={handleDetectAdminLocation}
+                    disabled={detectingAdminLoc}
+                    className="btn-outline"
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '7px 12px', fontSize: '0.80rem', fontWeight: '600', color: '#4F46E5', borderColor: '#C7D2FE', background: '#EEF2FF' }}
+                  >
+                    {detectingAdminLoc ? 'Acquiring GPS...' : '📍 Detect My Current Office Location'}
+                  </button>
+                  {adminLocMsg && (
+                    <div style={{ fontSize: '0.74rem', color: '#16A34A', fontWeight: '600', marginTop: '4px' }}>
+                      ✓ {adminLocMsg}
+                    </div>
+                  )}
+                </div>
+
+                <div className="modal-form-grid-2">
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
+                      Office Latitude:
+                    </label>
+                    <input
+                      type="text"
+                      value={companyInfo.latitude || ''}
+                      onChange={(e) => setCompanyInfo({ ...companyInfo, latitude: e.target.value })}
+                      placeholder="e.g. 18.5204303"
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
+                      Office Longitude:
+                    </label>
+                    <input
+                      type="text"
+                      value={companyInfo.longitude || ''}
+                      onChange={(e) => setCompanyInfo({ ...companyInfo, longitude: e.target.value })}
+                      placeholder="e.g. 73.8567437"
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="modal-form-grid-2" style={{ marginTop: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
+                      Allowed Perimeter Radius:
+                    </label>
+                    <select
+                      value={companyInfo.geofence_radius || 100}
+                      onChange={(e) => setCompanyInfo({ ...companyInfo, geofence_radius: Number(e.target.value) })}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem', background: '#FFF' }}
+                    >
+                      <option value="50">50 meters (Strict Building)</option>
+                      <option value="100">100 meters (Standard)</option>
+                      <option value="250">250 meters</option>
+                      <option value="500">500 meters (Large Campus)</option>
+                    </select>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '6px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.80rem', color: '#334155', fontWeight: '600', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={companyInfo.geofence_enabled || false}
+                        onChange={(e) => setCompanyInfo({ ...companyInfo, geofence_enabled: e.target.checked })}
+                        style={{ width: '16px', height: '16px', accentColor: '#4F46E5', cursor: 'pointer' }}
+                      />
+                      Enforce Geofencing Check
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Office Wi-Fi / IP Network Security */}
+              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
+                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#EFF6FF', color: '#2563EB', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <line x1="2" y1="12" x2="22" y2="12"></line>
+                      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                    </svg>
+                  </div>
+                  Office Wi-Fi / IP Network Security
+                </div>
+                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 10px 0' }}>
+                  Optional IP lock. Only scans originating from authorized office Wi-Fi or broadband will be accepted.
+                </p>
+
+                {companyInfo.current_detected_ip && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '6px 10px', marginBottom: '10px' }}>
+                    <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                      Current Detected IP: <strong style={{ color: '#1E293B', fontFamily: 'monospace' }}>{companyInfo.current_detected_ip}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCompanyInfo({ ...companyInfo, office_ip: companyInfo.current_detected_ip, ip_verification_enabled: true })}
+                      style={{ padding: '4px 8px', borderRadius: '6px', background: '#EEF2FF', border: 'none', color: '#4F46E5', fontSize: '0.74rem', fontWeight: '600', cursor: 'pointer' }}
+                    >
+                      Use as Office IP
+                    </button>
+                  </div>
+                )}
+
+                <div className="modal-form-grid-2">
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
+                      Authorized Office IP:
+                    </label>
+                    <input
+                      type="text"
+                      value={companyInfo.office_ip || ''}
+                      onChange={(e) => setCompanyInfo({ ...companyInfo, office_ip: e.target.value })}
+                      placeholder="e.g. 103.21.124.89 (or blank)"
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '6px' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.80rem', color: '#334155', fontWeight: '600', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={companyInfo.ip_verification_enabled || false}
+                        onChange={(e) => setCompanyInfo({ ...companyInfo, ip_verification_enabled: e.target.checked })}
+                        style={{ width: '16px', height: '16px', accentColor: '#4F46E5', cursor: 'pointer' }}
+                      />
+                      Enforce Office Wi-Fi Lock
+                    </label>
                   </div>
                 </div>
               </div>
@@ -2728,26 +3097,26 @@ export default function UnifiedAdminPanel() {
       )}
 
       {/* ==========================================================================
-          MODAL 5: BASE SALARY CONFIGURATION MODAL
+          MODAL 5: EDIT STAFF SALARY & ROLE
           ========================================================================== */}
       {salaryEditModal.open && (
         <div
           className="modern-modal-overlay"
-          onClick={() => !salaryEditModal.saving && setSalaryEditModal({ open: false, userName: '', baseSalary: 25000, saving: false })}
+          onClick={() => !salaryEditModal.saving && setSalaryEditModal({ open: false, userName: '', designation: 'Staff Member', baseSalary: 25000, saving: false })}
         >
           <div className="modern-modal-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="card-header-flex">
               <div>
-                <h3 className="card-title">Configure Base Salary</h3>
+                <h3 className="card-title">Edit Staff Compensation</h3>
                 <p className="card-subtitle">
-                  Set base monthly compensation for <strong>{salaryEditModal.userName}</strong>
+                  Update role and monthly salary for <strong>{salaryEditModal.userName}</strong>
                 </p>
               </div>
               <button
                 type="button"
                 className="icon-btn"
                 style={{ width: '32px', height: '32px' }}
-                onClick={() => setSalaryEditModal({ open: false, userName: '', baseSalary: 25000, saving: false })}
+                onClick={() => setSalaryEditModal({ open: false, userName: '', designation: 'Staff Member', baseSalary: 25000, saving: false })}
                 disabled={salaryEditModal.saving}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -2757,9 +3126,24 @@ export default function UnifiedAdminPanel() {
             </div>
 
             <form onSubmit={handleSaveSalary} style={{ marginTop: '16px' }}>
+              <div style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                  Designation / Role:
+                </label>
+                <input
+                  type="text"
+                  className="modern-input"
+                  value={salaryEditModal.designation}
+                  onChange={(e) => setSalaryEditModal({ ...salaryEditModal, designation: e.target.value })}
+                  placeholder="e.g. Senior Faculty, Lab Assistant, Office Staff"
+                  required
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.92rem' }}
+                />
+              </div>
+
               <div style={{ marginBottom: '16px' }}>
                 <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
-                  Base Monthly Salary (₹):
+                  Monthly Base Salary (₹):
                 </label>
                 <input
                   type="number"
@@ -2780,7 +3164,7 @@ export default function UnifiedAdminPanel() {
                 <button
                   type="button"
                   className="btn-outline"
-                  onClick={() => setSalaryEditModal({ open: false, userName: '', baseSalary: 25000, saving: false })}
+                  onClick={() => setSalaryEditModal({ open: false, userName: '', designation: 'Staff Member', baseSalary: 25000, saving: false })}
                   disabled={salaryEditModal.saving}
                 >
                   Cancel
@@ -2790,10 +3174,172 @@ export default function UnifiedAdminPanel() {
                   className="btn-solid-primary"
                   disabled={salaryEditModal.saving}
                 >
-                  {salaryEditModal.saving ? 'Updating...' : 'Save Base Salary'}
+                  {salaryEditModal.saving ? 'Updating...' : 'Save Compensation'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================================================
+          MODAL 6: ADD STAFF TO PAYROLL
+          ========================================================================== */}
+      {addStaffModal.open && (
+        <div
+          className="modern-modal-overlay"
+          onClick={() => !addStaffModal.saving && setAddStaffModal({ open: false, userName: '', designation: 'Faculty / Staff', baseSalary: 25000, saving: false })}
+        >
+          <div className="modern-modal-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="card-header-flex">
+              <div>
+                <h3 className="card-title">+ Add Staff to Payroll</h3>
+                <p className="card-subtitle">
+                  Pick an enrolled member to put on active payroll and set their salary
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: '32px', height: '32px' }}
+                onClick={() => setAddStaffModal({ open: false, userName: '', designation: 'Faculty / Staff', baseSalary: 25000, saving: false })}
+                disabled={addStaffModal.saving}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+
+            {availablePayrollUsers.length === 0 ? (
+              <div style={{ padding: '24px 0', textAlign: 'center' }}>
+                <p style={{ color: '#64748B', fontSize: '0.9rem', marginBottom: '16px' }}>
+                  All registered members are already configured on payroll.
+                </p>
+                <p style={{ color: '#94A3B8', fontSize: '0.82rem', marginBottom: '20px' }}>
+                  To add a new employee or staff member, enroll them first using the "+ Enroll Student/Member" face scan button.
+                </p>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => setAddStaffModal({ open: false, userName: '', designation: 'Faculty / Staff', baseSalary: 25000, saving: false })}
+                >
+                  Close
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleAddStaff} style={{ marginTop: '16px' }}>
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                    Select Enrolled Member:
+                  </label>
+                  <select
+                    className="modern-input"
+                    value={addStaffModal.userName}
+                    onChange={(e) => setAddStaffModal({ ...addStaffModal, userName: e.target.value })}
+                    required
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.92rem', background: '#FFFFFF' }}
+                  >
+                    <option value="" disabled>-- Choose a registered member --</option>
+                    {availablePayrollUsers.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ marginBottom: '14px' }}>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                    Designation / Role:
+                  </label>
+                  <input
+                    type="text"
+                    className="modern-input"
+                    value={addStaffModal.designation}
+                    onChange={(e) => setAddStaffModal({ ...addStaffModal, designation: e.target.value })}
+                    placeholder="e.g. Senior Faculty, Lab Assistant, Office Staff"
+                    required
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '0.92rem' }}
+                  />
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                    {['Faculty', 'Office Staff', 'Admin', 'Lab Assistant', 'Intern'].map((role) => (
+                      <button
+                        key={role}
+                        type="button"
+                        onClick={() => setAddStaffModal({ ...addStaffModal, designation: role })}
+                        style={{
+                          fontSize: '0.72rem',
+                          padding: '2px 8px',
+                          borderRadius: '12px',
+                          border: '1px solid #E2E8F0',
+                          background: '#F8FAFC',
+                          color: '#475569',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {role}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '16px' }}>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                    Monthly Base Salary (₹):
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="500"
+                    className="modern-input"
+                    value={addStaffModal.baseSalary}
+                    onChange={(e) => setAddStaffModal({ ...addStaffModal, baseSalary: Math.max(0, parseFloat(e.target.value) || 0) })}
+                    required
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: '1px solid #CBD5E1', fontSize: '1rem', fontWeight: 600 }}
+                  />
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                    {[15000, 25000, 35000, 50000].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setAddStaffModal({ ...addStaffModal, baseSalary: amt })}
+                        style={{
+                          fontSize: '0.72rem',
+                          padding: '2px 8px',
+                          borderRadius: '12px',
+                          border: '1px solid #E2E8F0',
+                          background: '#F8FAFC',
+                          color: '#475569',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        ₹{amt.toLocaleString('en-IN')}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: '6px', fontSize: '0.78rem', color: '#64748B' }}>
+                    Daily rate equivalent: ~{formatCurrency(addStaffModal.baseSalary / 26)} / day (standard 26 working days)
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '20px' }}>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    onClick={() => setAddStaffModal({ open: false, userName: '', designation: 'Faculty / Staff', baseSalary: 25000, saving: false })}
+                    disabled={addStaffModal.saving}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-solid-primary"
+                    disabled={addStaffModal.saving || !addStaffModal.userName}
+                  >
+                    {addStaffModal.saving ? 'Adding...' : 'Save & Add to Payroll'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -2818,8 +3364,8 @@ export default function UnifiedAdminPanel() {
               {attendanceSuccessModal.type === 'checkout'
                 ? 'Check-Out Verified'
                 : attendanceSuccessModal.type === 'info'
-                ? 'Attendance Status'
-                : 'Check-In Verified'}
+                  ? 'Attendance Status'
+                  : 'Check-In Verified'}
             </div>
 
             <h3 className="attendance-popup-name">{attendanceSuccessModal.name}</h3>

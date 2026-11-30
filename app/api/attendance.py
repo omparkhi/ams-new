@@ -88,6 +88,10 @@ def get_today_attendance(current_user):
         import urllib.parse
         encoded_img = urllib.parse.quote(chosen_img) if chosen_img else None
 
+        loc_status = today_records[-1][10] if (today_records and len(today_records[-1]) > 10) else 'Verified'
+        dist_m = today_records[-1][8] if (today_records and len(today_records[-1]) > 8) else None
+        p_ip = today_records[-1][9] if (today_records and len(today_records[-1]) > 9) else ''
+
         roster.append({
             'name': name,
             'checkin': checkin,
@@ -98,7 +102,10 @@ def get_today_attendance(current_user):
             'allow_checkout': allow_checkout,
             'has_snapshot': has_snapshot,
             'has_today_snapshot': has_today_snapshot,
-            'snapshot_url': f"/api/attendance/snapshot/{encoded_img}" if encoded_img else None
+            'snapshot_url': f"/api/attendance/snapshot/{encoded_img}" if encoded_img else None,
+            'location_status': loc_status,
+            'punch_distance_meters': dist_m,
+            'punch_ip': p_ip
         })
 
     return jsonify({

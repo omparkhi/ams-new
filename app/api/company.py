@@ -1,15 +1,26 @@
 import re
 from flask import request, jsonify
 from app.utils.db_utils import get_db_connection
+from app.utils.geo_utils import extract_client_ip
 from .auth import token_required
 from . import api_bp
+
+
+@api_bp.route('/company/my-ip', methods=['GET'])
+def get_my_ip():
+    """
+    Returns the client's current public IP address.
+    Zero external API calls; extracted directly from request headers.
+    """
+    client_ip = extract_client_ip(request)
+    return jsonify({'ip': client_ip}), 200
 
 
 @api_bp.route('/company/settings', methods=['GET'])
 @token_required
 def get_company_settings(current_user):
     """
-    Returns shift policy and company configuration.
+    Returns shift policy, geofencing, IP rules, and company configuration.
     """
     company_id = current_user.get('company_id')
     conn = get_db_connection()
@@ -27,6 +38,9 @@ def get_company_settings(current_user):
         if 'Password' in data:
             del data['Password']
 
+        # Include client's current IP for quick 1-click whitelist button
+        data['current_detected_ip'] = extract_client_ip(request)
+
         return jsonify({'settings': data}), 200
     finally:
         conn.close()
@@ -36,7 +50,7 @@ def get_company_settings(current_user):
 @token_required
 def update_company_settings(current_user):
     """
-    Updates shift timings, mandatory hours, leave policies, and company metadata.
+    Updates shift timings, mandatory hours, geofencing, office IP, and company metadata.
     """
     company_id = current_user.get('company_id')
     data = request.get_json(silent=True) or {}
@@ -48,6 +62,21 @@ def update_company_settings(current_user):
     address = data.get('address', '').strip()
     contact = data.get('contact', '').strip()
     email = data.get('email', '').strip()
+    kiosk_pin = str(data.get('kiosk_pin', '')).strip()
+
+    # Geofencing & Office Location settings
+    latitude = data.get('latitude')
+    if latitude is None:
+        latitude = data.get('lat')
+    longitude = data.get('longitude')
+    if longitude is None:
+        longitude = data.get('lng') or data.get('lon')
+    geofence_radius = data.get('geofence_radius')
+    geofence_enabled = data.get('geofence_enabled')
+
+    # Office IP & Network settings
+    office_ip = data.get('office_ip', '').strip() if data.get('office_ip') is not None else None
+    ip_verification_enabled = data.get('ip_verification_enabled')
 
     updates = []
     params = []
@@ -91,6 +120,56 @@ def update_company_settings(current_user):
     if email:
         updates.append('"Email" = ?')
         params.append(email)
+
+    if kiosk_pin:
+        if not re.match(r'^\d{4,8}$', kiosk_pin):
+            return jsonify({'error': 'Kiosk PIN must be a 4-8 digit number.'}), 400
+        updates.append('"Kiosk PIN" = ?')
+        params.append(kiosk_pin)
+
+    # Handle Geofencing fields
+    if latitude is not None and latitude != '':
+        try:
+            lat_val = float(latitude)
+            if not (-90.0 <= lat_val <= 90.0):
+                return jsonify({'error': 'Latitude must be between -90 and 90.'}), 400
+            updates.append('"Latitude" = ?')
+            params.append(lat_val)
+        except ValueError:
+            return jsonify({'error': 'Invalid latitude value.'}), 400
+
+    if longitude is not None and longitude != '':
+        try:
+            lon_val = float(longitude)
+            if not (-180.0 <= lon_val <= 180.0):
+                return jsonify({'error': 'Longitude must be between -180 and 180.'}), 400
+            updates.append('"Longitude" = ?')
+            params.append(lon_val)
+        except ValueError:
+            return jsonify({'error': 'Invalid longitude value.'}), 400
+
+    if geofence_radius is not None and str(geofence_radius).strip() != '':
+        try:
+            radius_val = max(10, int(geofence_radius))
+            updates.append('"Geofence Radius" = ?')
+            params.append(radius_val)
+        except ValueError:
+            return jsonify({'error': 'Geofence radius must be an integer.'}), 400
+
+    if geofence_enabled is not None:
+        val = 1 if geofence_enabled in [True, 1, '1', 'true', 'True'] else 0
+        updates.append('"Geofence Enabled" = ?')
+        params.append(val)
+
+    # Handle IP verification fields
+    if office_ip is not None:
+        updates.append('"Office IP" = ?')
+        params.append(office_ip)
+
+    if ip_verification_enabled is not None:
+        val = 1 if ip_verification_enabled in [True, 1, '1', 'true', 'True'] else 0
+        updates.append('"IP Verification Enabled" = ?')
+        params.append(val)
 
     if not updates:
         return jsonify({'message': 'No changes provided.'}), 200

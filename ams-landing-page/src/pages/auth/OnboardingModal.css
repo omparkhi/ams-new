@@ -1,0 +1,630 @@
+/* ==========================================================================
+   Attendify Onboarding Modal Styles
+   - Matching exact Signup/Login design language
+   - Smooth horizontal slide animations between wizard steps
+   - Translucent glassmorphism card, pure white typography & crisp SVG icons
+   ========================================================================== */
+
+/* Main Onboarding Card Container (Same spacing, background & radius as Signup) */
+.onboarding-card-container {
+  margin: auto auto;
+  background: rgba(142, 132, 238, 0.5);
+  width: 100%;
+  max-width: 500px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 24px 20px 20px 20px;
+  position: relative;
+  z-index: 10;
+  box-sizing: border-box;
+  animation: onboardingFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes onboardingFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 640px) {
+  .onboarding-card-container {
+    padding: 16px 12px;
+  }
+}
+
+/* Modal Inner Header */
+.onboarding-card-header {
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.onboarding-step-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.onboarding-step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  transition: all 0.3s ease;
+}
+
+.onboarding-step-dot.active {
+  width: 22px;
+  border-radius: 10px;
+  background: #FFFFFF;
+}
+
+.onboarding-step-dot.completed {
+  background: #4ADE80;
+}
+
+.onboarding-card-title {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: #FFFFFF;
+  font-size: 30px;
+  letter-spacing: -0.3px;
+  line-height: 1.25;
+  margin: 0;
+}
+
+.onboarding-card-subtitle {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.45;
+  max-width: 1000px;
+}
+
+/* Error Alert */
+.onboarding-alert-error {
+  background-color: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  color: #FEE2E2;
+  padding: 8px 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.35;
+  animation: onboardingFadeIn 0.2s ease-out;
+}
+
+/* Sliding Viewport & Track for Smooth Transitions */
+.onboarding-slider-viewport {
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+.onboarding-slider-track {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  transition: transform 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.onboarding-slide {
+  min-width: 100%;
+  width: 100%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  padding: 2px;
+  transition: opacity 0.25s ease;
+}
+
+/* Inactive slides collapse height so card dynamically matches current step */
+.onboarding-slide[aria-hidden="true"] {
+  height: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+.onboarding-slide[aria-hidden="false"] {
+  height: auto;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* Guide Banners */
+.onboarding-guide-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: rgba(10, 24, 64, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+}
+
+.onboarding-guide-box .guide-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: #A5B4FC;
+  margin-top: 1px;
+}
+
+.onboarding-guide-box strong {
+  display: block;
+  font-size: 0.82rem;
+  color: #FFFFFF;
+  margin-bottom: 2px;
+}
+
+.onboarding-guide-box p {
+  margin: 0;
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.75);
+  line-height: 1.35;
+}
+
+/* 2-Column Grid Layout */
+.onboarding-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 520px) {
+  .onboarding-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+
+/* Form Groups & Inputs matching Signup */
+.onboarding-form-group {
+  margin-bottom: 20px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.onboarding-form-label {
+  display: block;
+  font-size: 16px;
+  font-weight: 400;
+  color: #FFFFFF;
+  margin-bottom: 10px;
+  margin-top: 20px;
+  letter-spacing: normal;
+}
+
+.onboarding-input-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 42px;
+  width: 100%;
+  min-width: 0;
+  background: #8E84EE;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 0 12px;
+  gap: 8px;
+  transition: all 0.2s ease;
+  box-sizing: border-box;
+}
+
+.onboarding-input-box:focus-within {
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18);
+}
+
+.onboarding-text-input {
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  color: #FFFFFF;
+  letter-spacing: normal;
+  box-sizing: border-box;
+  color-scheme: dark;
+}
+
+.onboarding-text-input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 13.5px;
+}
+
+/* 1-Click Detect GPS Location Button */
+.onboarding-detect-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1.5px dashed rgba(255, 255, 255, 0.35);
+  border-radius: 8px;
+  color: #FFFFFF;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.onboarding-detect-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: #FFFFFF;
+  transform: translateY(-1px);
+}
+
+.onboarding-location-badge {
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(34, 197, 94, 0.2);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: #BBF7D0;
+  font-size: 0.74rem;
+  font-weight: 500;
+  text-align: center;
+}
+
+/* Radius Pill Selectors */
+.onboarding-radius-group {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+}
+
+@media (max-width: 480px) {
+  .onboarding-radius-group {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.onboarding-radius-pill {
+  padding: 7px 4px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.15s ease;
+}
+
+.onboarding-radius-pill:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+.onboarding-radius-pill.selected {
+  background: #FFFFFF;
+  color: #3730A3;
+  border-color: #FFFFFF;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+/* Checkbox Toggle Row */
+.onboarding-checkbox-row {
+  margin: 10px 0 14px 0;
+}
+
+.onboarding-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.onboarding-checkbox-label input[type="checkbox"] {
+  accent-color: #3730A3;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+/* Detected Public IP Card */
+.onboarding-ip-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #8E84EE;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.onboarding-set-ip-btn {
+  background: #FFFFFF;
+  color: #3730A3;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.onboarding-set-ip-btn:hover {
+  background: #F1F5F9;
+  transform: translateY(-1px);
+}
+
+/* Navigation Buttons Row (Back + Skip + Next) */
+.onboarding-btn-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.onboarding-back-btn {
+  margin-right: auto;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #FFFFFF;
+  border-radius: 9px;
+  height: 40px;
+  padding: 0 16px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: all 0.2s ease;
+}
+
+.onboarding-back-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.onboarding-skip-btn {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0 10px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: color 0.15s ease;
+}
+
+.onboarding-skip-btn:hover {
+  color: #FFFFFF;
+}
+
+.onboarding-next-btn {
+  padding: 0 22px;
+  height: 40px;
+  border: none;
+  border-radius: 9px;
+  background: #FFFFFF;
+  color: #3730A3;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: all 0.2s ease;
+}
+
+.onboarding-next-btn:hover:not(:disabled) {
+  background: #F8FAFC;
+  color: #1E1B4B;
+  transform: translateY(-1px);
+}
+
+.onboarding-next-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* Step 4: Launch Celebration Styling */
+.onboarding-launch-content {
+  text-align: center;
+  padding: 0 4px;
+}
+
+.onboarding-congrats-lottie-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 60px;
+  margin: 18px auto 0 auto;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.onboarding-success-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(34, 197, 94, 0.2);
+  border: 2px solid rgba(74, 222, 128, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 12px auto;
+  color: #4ADE80;
+}
+
+.onboarding-launch-title {
+  color: #FFFFFF;
+  font-size: 20px;
+  font-weight: 400;
+  margin: 20px 0 4px 0;
+}
+
+.onboarding-launch-desc {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  margin: 0 auto 12px auto;
+  max-width: 400px;
+}
+
+/* Dedicated Kiosk URL Box */
+.onboarding-kiosk-box {
+  background: #8E84EE;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.onboarding-kiosk-box-title {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.65);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 6px;
+}
+
+.onboarding-kiosk-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.onboarding-kiosk-url-text {
+  flex: 1;
+  font-family: monospace;
+  font-size: 12.5px;
+  color: #FFFFFF;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.onboarding-copy-btn {
+  background: #FFFFFF;
+  color: #3730A3;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 12px;
+  font-size: 13px;
+  font-weight: 400;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.onboarding-copy-btn:hover {
+  background: #F8FAFC;
+}
+
+.onboarding-pin-note {
+  font-size: 13px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.7);
+  margin-top: 8px;
+}
+
+.onboarding-pin-note strong {
+  color: #FFFFFF;
+  letter-spacing: 1.5px;
+}
+
+/* Launch Action Buttons */
+.onboarding-launch-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.onboarding-open-kiosk-btn {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #FFFFFF;
+  border-radius: 9px;
+  height: 40px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.2s ease;
+}
+
+.onboarding-open-kiosk-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.onboarding-dashboard-btn {
+  flex: 1;
+  background: #FFFFFF;
+  color: #3730A3;
+  border: none;
+  border-radius: 9px;
+  height: 40px;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: all 0.2s ease;
+}
+
+.onboarding-dashboard-btn:hover {
+  background: #F8FAFC;
+  transform: translateY(-1px);
+}

@@ -134,6 +134,10 @@ class ApiService {
   }
 
   // Settings Endpoints
+  getMyIp() {
+    return this.request('/company/my-ip', { method: 'GET' });
+  }
+
   getCompanySettings() {
     return this.request('/company/settings', { method: 'GET' });
   }
@@ -156,10 +160,20 @@ class ApiService {
     return this.request('/payroll/members', { method: 'GET' });
   }
 
-  updateMemberSalary(userName, baseSalary) {
+  getPayrollAvailableUsers() {
+    return this.request('/payroll/available-users', { method: 'GET' });
+  }
+
+  updateMemberSalary(userName, baseSalary, designation = 'Staff Member') {
     return this.request('/payroll/salary', {
       method: 'POST',
-      body: { user_name: userName, base_salary: baseSalary }
+      body: { user_name: userName, base_salary: baseSalary, designation }
+    });
+  }
+
+  deletePayrollMember(userName) {
+    return this.request(`/payroll/salary/${encodeURIComponent(userName)}`, {
+      method: 'DELETE'
     });
   }
 

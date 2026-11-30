@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import './Signup.css';
+import { Lottie } from 'lottie-react';
+import loaderAnimation from '../../assets/Loader.json';
+import './Login.css';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -32,36 +34,71 @@ export default function Login() {
   };
 
   return (
-    <div className="attendify-signup-page">
-      <div className="signup-hero-container">
-        {/* Exact Hero Texture - Smoothly masked so it blends seamlessly */}
+    <div className="attendify-login-page">
+      <div className="login-hero-container">
+        {/* Exact Hero Texture - Smoothly masked matching Home Page */}
         <img
           src="/images/693f7a801b0f40ebff9c2e56_Mask%20group%20%284%29.png"
           alt=""
-          className="signup-hero-texture"
+          className="login-hero-texture"
+          loading="lazy"
+        />
+        <div className="login-hero-top-glow" />
+        <img
+          src="/images/693f6993aff3e20a61a64fc3_Background%20Container.avif"
+          alt=""
+          className="login-hero-white-shape"
           loading="lazy"
         />
 
-        {/* Compact Header with Centered Attendify Logo & Heading */}
-        <header className="signup-header">
-          <Link to="/" className="signup-logo-link" title="Attendify Home">
+        {/* Centered Lottie Loader Overlay */}
+        {submitting && (
+          <div className="login-loader-overlay">
+            <div className="login-loader-container">
+              <Lottie
+                src={loaderAnimation}
+                autoplay={true}
+                loop={true}
+                style={{ width: 140, height: 140 }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Top Navbar matching Home page navbar position */}
+        <nav className="login-top-nav" aria-label="Main Navigation">
+          <Link to="/" className="login-nav-logo" title="Attendify Home">
             <img
               src="/attendify-logo.png"
               alt="Attendify"
-              className="signup-logo-img"
             />
           </Link>
-          <h1 className="signup-main-title">Sign In to Attendify</h1>
-          <p className="signup-main-subtitle">
-            Access your organization attendance portal and smart face recognition system.
-          </p>
-        </header>
+          <div className="login-nav-right">
+            <Link to="/" className="login-nav-link">
+              <span>Home</span>
+            </Link>
+            <Link to="/signup" className="login-nav-pill-btn">
+              <span>Create Account →</span>
+            </Link>
+          </div>
+        </nav>
 
         {/* Main Compact Login Card */}
-        <main className="signup-card-container" style={{ maxWidth: '440px', padding: '24px 28px 20px 28px' }}>
+        <main className="login-card-container">
+          {/* Card Header inside the Box */}
+          <div className="login-card-header">
+            <h1 className="login-card-title">Sign In</h1>
+            <div className="login-footer-link-wrap">
+              Don't have an account?
+              <Link to="/signup" className="login-footer-link">
+                Signup
+              </Link>
+            </div>
+          </div>
+
           {/* Error Alert if any */}
           {error && (
-            <div className="signup-alert-error" role="alert">
+            <div className="login-alert-error" role="alert">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '1px' }}>
                 <circle cx="12" cy="12" r="10"></circle>
                 <line x1="12" y1="8" x2="12" y2="12"></line>
@@ -73,12 +110,12 @@ export default function Login() {
 
           <form onSubmit={handleSubmit} noValidate>
             {/* Admin Username or Email */}
-            <div className="signup-form-group">
-              <label className="signup-form-label" htmlFor="username">
+            <div className="login-form-group">
+              <label className="login-form-label" htmlFor="username">
                 Admin Username or Email <span className="required-star">*</span>
               </label>
-              <div className="signup-input-box">
-                <span className="signup-input-icon">
+              <div className="login-input-box">
+                <span className="login-input-icon">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                     <circle cx="12" cy="7" r="4"></circle>
@@ -92,19 +129,19 @@ export default function Login() {
                   placeholder="Enter username or email"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  className="signup-text-input"
+                  className="login-text-input"
                   autoComplete="username"
                 />
               </div>
             </div>
 
             {/* Password */}
-            <div className="signup-form-group" style={{ marginBottom: '14px' }}>
-              <label className="signup-form-label" htmlFor="password">
+            <div className="login-form-group" style={{ marginBottom: '14px' }}>
+              <label className="login-form-label" htmlFor="password">
                 Password <span className="required-star">*</span>
               </label>
-              <div className="signup-input-box">
-                <span className="signup-input-icon">
+              <div className="login-input-box">
+                <span className="login-input-icon">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
                     <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
@@ -118,13 +155,13 @@ export default function Login() {
                   placeholder="Enter your password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="signup-text-input"
+                  className="login-text-input"
                   autoComplete="current-password"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="signup-eye-toggle-btn"
+                  className="login-eye-toggle-btn"
                   title={showPassword ? 'Hide password' : 'Show password'}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
@@ -147,7 +184,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={submitting}
-              className="signup-submit-btn"
+              className="login-submit-btn"
               style={{ marginTop: '16px' }}
             >
               {submitting ? (
@@ -168,44 +205,7 @@ export default function Login() {
               )}
             </button>
           </form>
-
-          {/* Card Footer: Register Link */}
-          <div className="signup-signin-footer" style={{ marginTop: '16px' }}>
-            Don't have an organization account?
-            <Link to="/signup" className="signup-signin-link">
-              Register Organization
-            </Link>
-          </div>
         </main>
-
-        {/* Compact Trust Badges Row (Below Card) */}
-        <footer className="signup-trust-row" aria-label="Trust assurances">
-          <div className="signup-trust-item">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-            </svg>
-            <span>Instant access</span>
-          </div>
-
-          <span className="signup-trust-divider">|</span>
-
-          <div className="signup-trust-item">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
-            </svg>
-            <span>Multi-tenant cloud isolated</span>
-          </div>
-
-          <span className="signup-trust-divider">|</span>
-
-          <div className="signup-trust-item">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-            </svg>
-            <span>256-bit SSL encrypted</span>
-          </div>
-        </footer>
       </div>
     </div>
   );
