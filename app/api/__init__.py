@@ -8,4 +8,4 @@ from . import kiosk
 from . import attendance
 from . import company
 from . import payroll
-
+from . import student_portal

@@ -1,0 +1,193 @@
+/* ==========================================================================
+   Student Dashboard Specific Styles
+   Complements ams-modern.css for Student Self-Service Portal
+   ========================================================================== */
+
+.student-portal-banner {
+  background: linear-gradient(135deg, #7167E8 0%, #8E84EE 100%);
+  color: #FFFFFF;
+  border-radius: var(--radius-lg, 16px);
+  padding: 24px 28px;
+  margin-bottom: 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  position: relative;
+  overflow: hidden;
+}
+
+.student-portal-banner::before {
+  content: '';
+  position: absolute;
+  top: -40px;
+  right: -40px;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+.student-banner-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0 0 4px 0;
+  color: #FFFFFF !important;
+}
+
+.student-banner-desc {
+  font-size: 0.88rem;
+  color: rgba(255, 255, 255, 0.9);
+  margin: 0;
+}
+
+.student-banner-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  padding: 6px 14px;
+  border-radius: 20px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #FFFFFF;
+  backdrop-filter: blur(4px);
+}
+
+.student-download-statement-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  background: #6857DF;
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.student-download-statement-btn:hover {
+  background: #5746D4;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(104, 87, 223, 0.25);
+}
+
+.student-download-statement-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Shift Info Card */
+.student-shift-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.student-shift-item {
+  background: #FFFFFF;
+  border: 1px solid var(--border-color, #EAEBF2);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.student-shift-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: #F0EFFF;
+  color: #6857DF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.student-shift-meta .label {
+  font-size: 0.74rem;
+  color: var(--text-muted, #565479);
+  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.student-shift-meta .val {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-heading, #322B80);
+}
+
+/* Read Only Badge */
+.read-only-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748B;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  padding: 3px 8px;
+  border-radius: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Policy Card */
+.policy-card {
+  background: #FFFFFF;
+  border: 1px solid #EAEBF2;
+  border-radius: 16px;
+  padding: 24px;
+  margin-bottom: 24px;
+}
+
+.policy-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #322B80;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.policy-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.policy-rule-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: #F8FAFC;
+  border-radius: 10px;
+  border: 1px solid #F1F5F9;
+}
+
+.policy-rule-label {
+  font-size: 0.88rem;
+  color: #3F3C64;
+  font-weight: 500;
+}
+
+.policy-rule-val {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #1E293B;
+}

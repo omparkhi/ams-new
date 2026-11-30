@@ -1,0 +1,417 @@
+/* ==========================================================================
+   Attendify Student Portal Authentication Styles
+   Matches exact color palette, typography & background texture of Attendify
+   ========================================================================== */
+
+.student-auth-page {
+  min-height: 100vh;
+  width: 100%;
+  background-color: #FFFFFF;
+  padding: 12px 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  letter-spacing: normal;
+}
+
+@media (max-width: 768px) {
+  .student-auth-page {
+    padding: 6px;
+  }
+}
+
+.student-hero-container {
+  min-height: calc(100vh - 24px);
+  width: 100%;
+  background-color: #8E84EE;
+  background-image: linear-gradient(180deg, #7167E8 0%, #8278EB 20%, #9389EE 45%, #8E84EE 72%, #8278EB 100%);
+  border-radius: 16px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px 20px 20px 20px;
+  box-sizing: border-box;
+}
+
+/* Background Texture */
+.student-hero-texture {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  z-index: 1;
+  border-radius: 16px;
+  opacity: 0.85;
+}
+
+/* Top Glow */
+.student-hero-top-glow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 350px;
+  background-image: linear-gradient(180deg, #7167e8 0%, rgba(131, 122, 235, 0.6) 16%, rgba(143, 135, 237, 0.15) 42%, rgba(255, 255, 255, 0) 100%);
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Loader Overlay */
+.student-loader-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(113, 103, 232, 0.75);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  border-radius: 16px;
+}
+
+.student-loader-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #FFFFFF;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+/* Top Navigation */
+.student-top-nav {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  max-width: 1080px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.student-nav-logo {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.student-nav-logo img {
+  height: 34px;
+  width: auto;
+  object-fit: contain;
+}
+
+.student-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 20px;
+  color: #FFFFFF;
+  font-size: 0.82rem;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+}
+
+.student-nav-badge .pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10B981;
+  box-shadow: 0 0 8px #10B981;
+}
+
+/* Main Card Container */
+.student-card-container {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  max-width: 520px;
+  background: #FFFFFF;
+  border-radius: 20px;
+  padding: 32px 36px;
+  box-shadow: 0 20px 45px rgba(50, 43, 128, 0.16);
+  box-sizing: border-box;
+  margin: auto 0;
+}
+
+@media (max-width: 560px) {
+  .student-card-container {
+    padding: 24px 20px;
+    border-radius: 16px;
+  }
+}
+
+.student-card-header {
+  text-align: center;
+  margin-bottom: 22px;
+}
+
+.student-card-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  background: #F0EFFF;
+  color: #6857DF;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  border-radius: 14px;
+  margin-bottom: 10px;
+}
+
+.student-card-title {
+  font-size: 1.48rem;
+  font-weight: 700;
+  color: #322B80;
+  margin: 0 0 6px 0;
+}
+
+.student-card-desc {
+  font-size: 0.86rem;
+  color: #565479;
+  line-height: 1.45;
+  margin: 0;
+}
+
+/* Mode Switcher Tabs */
+.student-tab-switcher {
+  display: flex;
+  background: #F3F3F7;
+  padding: 4px;
+  border-radius: 12px;
+  margin-bottom: 20px;
+  gap: 4px;
+}
+
+.student-tab-btn {
+  flex: 1;
+  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  color: #565479;
+  font-size: 0.88rem;
+  font-weight: 600;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.student-tab-btn.active {
+  background: #FFFFFF;
+  color: #6857DF;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+/* Form Styles */
+.student-form {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.student-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.student-form-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #3F3C64;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.student-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.student-input-icon {
+  position: absolute;
+  left: 14px;
+  color: #8E8CA8;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.student-input {
+  width: 100%;
+  padding: 11px 14px 11px 40px;
+  border: 1.5px solid #EAEBF2;
+  border-radius: 11px;
+  font-size: 0.90rem;
+  color: #3F3C64;
+  background: #FFFFFF;
+  transition: all 0.2s ease;
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+.student-input:focus {
+  outline: none;
+  border-color: #7268EA;
+  box-shadow: 0 0 0 3px rgba(114, 104, 234, 0.12);
+}
+
+.student-input-toggle {
+  position: absolute;
+  right: 12px;
+  background: none;
+  border: none;
+  color: #8E8CA8;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+
+.student-input-toggle:hover {
+  color: #6857DF;
+}
+
+/* Org Code Verified Indicator */
+.org-code-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.org-code-status-pill.valid {
+  background: #ECFDF5;
+  color: #065F46;
+  border: 1px solid #A7F3D0;
+}
+
+.org-code-status-pill.invalid {
+  background: #FEF2F2;
+  color: #991B1B;
+  border: 1px solid #FECACA;
+}
+
+.org-code-status-pill.checking {
+  background: #F3F3F7;
+  color: #565479;
+}
+
+/* Alert Boxes */
+.student-alert-error {
+  padding: 10px 14px;
+  background: #FEF2F2;
+  border: 1px solid #FCA5A5;
+  border-radius: 10px;
+  color: #B91C1C;
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.student-alert-success {
+  padding: 10px 14px;
+  background: #ECFDF5;
+  border: 1px solid #86EFAC;
+  border-radius: 10px;
+  color: #047857;
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Submit Button */
+.student-submit-btn {
+  width: 100%;
+  padding: 12px 20px;
+  background: #6857DF;
+  color: #FFFFFF;
+  border: none;
+  border-radius: 12px;
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.student-submit-btn:hover {
+  background: #5746D4;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(104, 87, 223, 0.35);
+}
+
+.student-submit-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+/* Footer Switcher */
+.student-footer-row {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: #565479;
+}
+
+.student-footer-link {
+  color: #6857DF;
+  font-weight: 600;
+  text-decoration: none;
+  margin-left: 6px;
+  cursor: pointer;
+}
+
+.student-footer-link:hover {
+  text-decoration: underline;
+}
+
+/* Footer Bottom Note */
+.student-bottom-note {
+  position: relative;
+  z-index: 10;
+  text-align: center;
+  margin-top: 20px;
+  font-size: 0.80rem;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.student-bottom-note a {
+  color: #FFFFFF;
+  font-weight: 600;
+  text-decoration: underline;
+}

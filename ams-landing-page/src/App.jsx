@@ -11,6 +11,8 @@ import Signup from './pages/auth/Signup';
 import Login from './pages/auth/Login';
 import OrgKioskPortal from './pages/kiosk/OrgKioskPortal';
 import UnifiedAdminPanel from './pages/app/UnifiedAdminPanel';
+import StudentAuth from './pages/auth/StudentAuth';
+import StudentDashboard from './pages/student/StudentDashboard';
 import AppLayout from './pages/app/AppLayout';
 import Dashboard from './pages/app/Dashboard';
 import Kiosk from './pages/app/Kiosk';
@@ -55,6 +57,19 @@ export default function App() {
           {/* Public Dedicated Organization Kiosk Portal (Isolated from Admin) */}
           <Route path="/kiosk/:orgSlug" element={<OrgKioskPortal />} />
           <Route path="/:orgSlug/kiosk" element={<OrgKioskPortal />} />
+
+          {/* Student Self-Service Portal Routes */}
+          <Route path="/student/signup" element={<StudentAuth initialMode="signup" />} />
+          <Route path="/student/login" element={<StudentAuth initialMode="login" />} />
+          <Route
+            path="/student/dashboard"
+            element={
+              <ProtectedRoute>
+                <StudentDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/student" element={<Navigate to="/student/dashboard" replace />} />
 
           {/* Exact Unified Office Admin Panel from admin_panel.html */}
           <Route

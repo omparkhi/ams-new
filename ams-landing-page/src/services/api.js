@@ -197,6 +197,38 @@ class ApiService {
     const query = new URLSearchParams({ user_name: userName, month, year }).toString();
     return this.request(`/payroll/payslip?${query}`, { method: 'GET' });
   }
+
+  // Student Portal Endpoints
+  studentSignup(data) {
+    return this.request('/student/signup', { method: 'POST', body: data });
+  }
+
+  studentLogin(credentials) {
+    return this.request('/student/login', { method: 'POST', body: credentials });
+  }
+
+  verifyOrgCode(code, slug) {
+    const params = new URLSearchParams();
+    if (code) params.set('code', code);
+    if (slug) params.set('slug', slug);
+    return this.request('/student/verify-code?' + params.toString(), { method: 'GET' });
+  }
+
+  getStudentDashboard() {
+    return this.request('/student/dashboard', { method: 'GET' });
+  }
+
+  async downloadStudentAttendance() {
+    const blob = await this.request('/student/export-attendance', { method: 'GET', isBlob: true });
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = 'Student_Attendance_Statement.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(downloadUrl);
+  }
 }
 
 export const api = new ApiService();

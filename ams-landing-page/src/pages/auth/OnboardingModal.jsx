@@ -271,6 +271,14 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
   // --------------------------------------------------------------------------
   const orgSlug = org?.slug || org?.company_name?.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-') || 'demo';
   const kioskUrl = `${window.location.origin}/kiosk/${orgSlug}`;
+  const studentPortalUrl = `${window.location.origin}/student/signup?slug=${orgSlug}&code=${networkData.kiosk_pin}`;
+  const [copiedStudentLink, setCopiedStudentLink] = useState(false);
+
+  const handleCopyStudentLink = () => {
+    navigator.clipboard.writeText(studentPortalUrl);
+    setCopiedStudentLink(true);
+    setTimeout(() => setCopiedStudentLink(false), 2500);
+  };
 
   const handleCopyKioskLink = () => {
     navigator.clipboard.writeText(kioskUrl);
@@ -697,6 +705,43 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
               <p className="onboarding-launch-desc">
                 Your workspace, geofencing, and shift rules are fully active. Your team can start clocking in immediately.
               </p>
+
+              {/* Student Self-Service Portal & Access Code Box */}
+              <div className="onboarding-kiosk-box" style={{ marginBottom: '14px', background: 'rgba(255, 255, 255, 0.12)', border: '1px solid rgba(255, 255, 255, 0.28)' }}>
+                <div className="onboarding-kiosk-box-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>Student Sign-Up & Portal Link:</span>
+                  <span style={{ fontSize: '0.74rem', background: '#10B981', color: '#FFFFFF', padding: '2px 8px', borderRadius: '12px', fontWeight: 600 }}>Student Portal</span>
+                </div>
+                <div className="onboarding-kiosk-url-row">
+                  <span className="onboarding-kiosk-url-text" style={{ wordBreak: 'break-all' }}>{studentPortalUrl}</span>
+                  <button
+                    type="button"
+                    onClick={handleCopyStudentLink}
+                    className="onboarding-copy-btn"
+                  >
+                    {copiedStudentLink ? '✓ Copied' : 'Copy Student Link'}
+                  </button>
+                </div>
+                <div className="onboarding-pin-note" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', flexWrap: 'wrap', gap: '8px' }}>
+                  <span>Organization Access Code: <strong style={{ letterSpacing: '2px', fontSize: '1.05rem', color: '#FFF9E6' }}>{networkData.kiosk_pin}</strong></span>
+                  <a
+                    href={studentPortalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      color: '#FFFFFF',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      textDecoration: 'underline',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    Open Student Portal ↗
+                  </a>
+                </div>
+              </div>
 
               {/* Kiosk URL Box */}
               <div className="onboarding-kiosk-box">

@@ -435,6 +435,18 @@ export default function OrgKioskPortal() {
                   )}
                 </button>
               </form>
+
+              <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #E2E8F0', textAlign: 'center' }}>
+                <span style={{ fontSize: '0.84rem', color: '#64748B' }}>
+                  Student or Faculty Member?{' '}
+                </span>
+                <Link
+                  to={`/student/signup?slug=${slug}&code=${pinInput}`}
+                  style={{ fontSize: '0.84rem', color: '#6857DF', fontWeight: 600, textDecoration: 'none' }}
+                >
+                  Student Portal & Sign Up →
+                </Link>
+              </div>
             </div>
           ) : (
             /* ===================================================================

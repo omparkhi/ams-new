@@ -325,6 +325,19 @@ def init_db_schema():
         """)
 
         conn.commit()
+        # 9. Students Table (Self-Service Student Accounts)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS Students (
+                id SERIAL PRIMARY KEY,
+                company_id VARCHAR(100) NOT NULL REFERENCES Companies("Company ID") ON DELETE CASCADE,
+                student_name VARCHAR(150) NOT NULL,
+                email VARCHAR(150) NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(company_id, student_name)
+            );
+        """)
+        conn.commit()
         logger.info("PostgreSQL schema initialized successfully.")
 
     except Exception as e:
@@ -355,6 +368,56 @@ def fetch_user_by_username(username):
                 return dict(row)
         except Exception as e:
             logger.error(f"Error fetching user {username} from PostgreSQL: {e}")
+        finally:
+            conn.close()
+    return None
+
+
+def fetch_student_by_email(email):
+    """
+    Fetch student record by email from Students table.
+    """
+    if not email:
+        return None
+    conn = get_db_connection()
+    if conn:
+        try:
+            cursor = conn.cursor()
+            clean_email = email.strip().lower()
+            cursor.execute(
+                'SELECT * FROM Students WHERE LOWER(TRIM(email)) = %s LIMIT 1',
+                (clean_email,)
+            )
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+        except Exception as e:
+            logger.error(f"Error fetching student by email {email}: {e}")
+        finally:
+            conn.close()
+    return None
+
+
+def fetch_company_by_code_or_slug(code_or_slug):
+    """
+    Fetch company using Kiosk PIN or Slug or Company ID.
+    """
+    if not code_or_slug:
+        return None
+    conn = get_db_connection()
+    if conn:
+        try:
+            cursor = conn.cursor()
+            val = str(code_or_slug).strip()
+            cursor.execute(
+                'SELECT * FROM Companies WHERE "Kiosk PIN" = %s OR LOWER("Slug") = LOWER(%s) OR "Company ID" = %s LIMIT 1',
+                (val, val, val)
+            )
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+        except Exception as e:
+            logger.error(f"Error fetching company by code {code_or_slug}: {e}")
         finally:
             conn.close()
     return None

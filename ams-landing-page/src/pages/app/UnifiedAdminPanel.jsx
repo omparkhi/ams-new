@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom';
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
@@ -100,6 +101,13 @@ function CustomPayrollSelect({ value, options, onChange, minWidth = '130px' }) {
 
 export default function UnifiedAdminPanel() {
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (user?.role === 'student') {
+      navigate('/student/dashboard', { replace: true });
+    }
+  }, [user, navigate]);
   const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'attendance', 'mark-attendance', 'records'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);

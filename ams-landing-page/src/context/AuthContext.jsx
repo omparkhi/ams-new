@@ -19,6 +19,9 @@ export function AuthProvider({ children }) {
           setUser({
             username: res.username,
             role: res.role,
+            student_id: res.student_id,
+            student_name: res.student_name,
+            email: res.email,
             company_id: res.company_id,
             company_name: res.company_name,
             details: res.details
@@ -62,6 +65,34 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const studentLogin = async (email, password) => {
+    setError(null);
+    try {
+      const data = await api.studentLogin({ email, password });
+      api.setToken(data.token);
+      setToken(data.token);
+      setUser(data.user);
+      return data.user;
+    } catch (err) {
+      setError(err.message || 'Student login failed');
+      throw err;
+    }
+  };
+
+  const studentRegister = async (formData) => {
+    setError(null);
+    try {
+      const data = await api.studentSignup(formData);
+      api.setToken(data.token);
+      setToken(data.token);
+      setUser(data.user);
+      return data.user;
+    } catch (err) {
+      setError(err.message || 'Student registration failed');
+      throw err;
+    }
+  };
+
   const logout = () => {
     api.setToken(null);
     setToken(null);
@@ -79,6 +110,8 @@ export function AuthProvider({ children }) {
         error,
         login,
         register,
+        studentLogin,
+        studentRegister,
         logout
       }}
     >

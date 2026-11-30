@@ -6,7 +6,7 @@ import datetime
 from functools import wraps
 from flask import request, jsonify, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
-from app.utils.db_utils import get_db_connection, fetch_user_by_username
+from app.utils.db_utils import get_db_connection, fetch_user_by_username, fetch_student_by_email
 from . import api_bp
 
 JWT_SECRET = os.getenv("JWT_SECRET", "ams-jwt-secret-key-2026-production")
@@ -207,6 +207,53 @@ def login():
     # 2. Check Company credentials in DB
     user_data = fetch_user_by_username(username)
     if not user_data:
+        # Check if student is logging in via standard login form
+        student_data = fetch_student_by_email(username)
+        if student_data and check_password_hash(student_data['password_hash'], password):
+            company_id = student_data['company_id']
+            student_name = student_data['student_name']
+            student_email = student_data['email']
+
+            company_name = company_id
+            slug = ''
+            conn = get_db_connection()
+            if conn:
+                try:
+                    cursor = conn.cursor()
+                    cursor.execute('SELECT "Company Name", "Slug" FROM Companies WHERE "Company ID" = %s', (company_id,))
+                    c_row = cursor.fetchone()
+                    if c_row:
+                        company_name = c_row['Company Name'] or company_id
+                        slug = c_row['Slug'] or ''
+                finally:
+                    conn.close()
+
+            token = generate_token({
+                'student_id': student_data.get('id'),
+                'student_name': student_name,
+                'username': student_name,
+                'email': student_email,
+                'role': 'student',
+                'company_id': company_id,
+                'company_name': company_name,
+                'slug': slug
+            })
+
+            return jsonify({
+                'success': True,
+                'token': token,
+                'user': {
+                    'student_id': student_data.get('id'),
+                    'student_name': student_name,
+                    'username': student_name,
+                    'email': student_email,
+                    'role': 'student',
+                    'company_id': company_id,
+                    'company_name': company_name,
+                    'slug': slug
+                }
+            }), 200
+
         return jsonify({'error': 'Invalid username or password.'}), 401
 
     stored_password = user_data['Password']
@@ -279,7 +326,7 @@ def get_current_user(current_user):
 
     conn = get_db_connection()
     company_info = {}
-    if conn:
+    if conn and company_id:
         try:
             cursor = conn.cursor()
             cursor.execute('SELECT * FROM Companies WHERE "Company ID" = ?', (company_id,))
@@ -291,6 +338,18 @@ def get_current_user(current_user):
         finally:
             conn.close()
 
+    if role == 'student':
+        return jsonify({
+            'username': current_user.get('username') or current_user.get('student_name'),
+            'student_id': current_user.get('student_id'),
+            'student_name': current_user.get('student_name'),
+            'email': current_user.get('email'),
+            'role': 'student',
+            'company_id': company_id,
+            'company_name': current_user.get('company_name'),
+            'details': company_info
+        }), 200
+
     return jsonify({
         'username': current_user.get('username'),
         'role': role,
@@ -298,4 +357,3 @@ def get_current_user(current_user):
         'company_name': current_user.get('company_name'),
         'details': company_info
     }), 200
-
