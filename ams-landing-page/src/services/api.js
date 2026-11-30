@@ -207,6 +207,13 @@ class ApiService {
     return this.request('/user/login', { method: 'POST', body: credentials });
   }
 
+  userPunch(action = 'auto', imageData = null) {
+    return this.request('/user/punch', {
+      method: 'POST',
+      body: { action, image: imageData }
+    });
+  }
+
   getUserDashboard() {
     return this.request('/user/dashboard', { method: 'GET' });
   }

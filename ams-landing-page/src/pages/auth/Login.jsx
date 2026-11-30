@@ -8,7 +8,11 @@ import './Login.css';
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { login } = useAuth();
+  const { login, userLogin } = useAuth();
+
+  const queryParams = new URLSearchParams(location.search);
+  const initialPortal = queryParams.get('portal') === 'user' ? 'user' : 'admin';
+  const [portalType, setPortalType] = useState(initialPortal);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -16,7 +20,7 @@ export default function Login() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const from = location.state?.from?.pathname || '/app/dashboard';
+  const from = location.state?.from?.pathname || (portalType === 'user' ? '/user/dashboard' : '/app/dashboard');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -24,8 +28,22 @@ export default function Login() {
     setSubmitting(true);
 
     try {
-      await login(username, password);
-      navigate(from, { replace: true });
+      let loggedInUser = null;
+      if (portalType === 'user') {
+        try {
+          loggedInUser = await userLogin(username.trim(), password);
+        } catch (uErr) {
+          loggedInUser = await login(username.trim(), password);
+        }
+      } else {
+        loggedInUser = await login(username.trim(), password);
+      }
+
+      if (loggedInUser?.role === 'student' || loggedInUser?.role === 'user') {
+        navigate('/user/dashboard', { replace: true });
+      } else {
+        navigate(from, { replace: true });
+      }
     } catch (err) {
       setError(err.message || 'Invalid username or password. Please verify your credentials.');
     } finally {
@@ -36,7 +54,7 @@ export default function Login() {
   return (
     <div className="attendify-login-page">
       <div className="login-hero-container">
-        {/* Exact Hero Texture - Smoothly masked matching Home Page */}
+        {/* Exact Hero Texture */}
         <img
           src="/images/693f7a801b0f40ebff9c2e56_Mask%20group%20%284%29.png"
           alt=""
@@ -44,12 +62,6 @@ export default function Login() {
           loading="lazy"
         />
         <div className="login-hero-top-glow" />
-        <img
-          src="/images/693f6993aff3e20a61a64fc3_Background%20Container.avif"
-          alt=""
-          className="login-hero-white-shape"
-          loading="lazy"
-        />
 
         {/* Centered Lottie Loader Overlay */}
         {submitting && (
@@ -65,13 +77,10 @@ export default function Login() {
           </div>
         )}
 
-        {/* Top Navbar matching Home page navbar position */}
+        {/* Top Navbar */}
         <nav className="login-top-nav" aria-label="Main Navigation">
           <Link to="/" className="login-nav-logo" title="Attendify Home">
-            <img
-              src="/attendify-logo.png"
-              alt="Attendify"
-            />
+            <img src="/attendify-logo.png" alt="Attendify" />
           </Link>
           <div className="login-nav-right">
             <Link to="/" className="login-nav-link">
@@ -85,14 +94,88 @@ export default function Login() {
 
         {/* Main Compact Login Card */}
         <main className="login-card-container">
+          {/* Dual Portal Switcher Tabs */}
+          <div style={{
+            display: 'flex',
+            background: 'rgba(0, 0, 0, 0.20)',
+            padding: '4px',
+            borderRadius: '12px',
+            marginBottom: '16px',
+            border: '1px solid rgba(255, 255, 255, 0.18)'
+          }}>
+            <button
+              type="button"
+              onClick={() => { setPortalType('admin'); setError(''); }}
+              style={{
+                flex: 1,
+                padding: '8px 12px',
+                borderRadius: '9px',
+                border: 'none',
+                background: portalType === 'admin' ? '#FFFFFF' : 'transparent',
+                color: portalType === 'admin' ? '#5B50E5' : 'rgba(255, 255, 255, 0.85)',
+                fontWeight: 600,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                transition: 'all 0.18s ease',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 21h18" />
+                <path d="M5 21V7l8-4v18" />
+                <path d="M19 21V11l-6-3" />
+              </svg>
+              <span>Admin Portal</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setPortalType('user'); setError(''); }}
+              style={{
+                flex: 1,
+                padding: '8px 12px',
+                borderRadius: '9px',
+                border: 'none',
+                background: portalType === 'user' ? '#FFFFFF' : 'transparent',
+                color: portalType === 'user' ? '#5B50E5' : 'rgba(255, 255, 255, 0.85)',
+                fontWeight: 600,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                transition: 'all 0.18s ease',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px'
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                <circle cx="12" cy="7" r="4" />
+              </svg>
+              <span>Member / User</span>
+            </button>
+          </div>
+
           {/* Card Header inside the Box */}
           <div className="login-card-header">
-            <h1 className="login-card-title">Sign In</h1>
+            <h1 className="login-card-title">
+              {portalType === 'admin' ? 'Admin Sign In' : 'Member Sign In'}
+            </h1>
             <div className="login-footer-link-wrap">
-              Don't have an account?
-              <Link to="/signup" className="login-footer-link">
-                Signup
-              </Link>
+              {portalType === 'admin' ? (
+                <>
+                  Don't have an account?{' '}
+                  <Link to="/signup" className="login-footer-link">
+                    Signup
+                  </Link>
+                </>
+              ) : (
+                <>
+                  Sign in to view attendance, punches & payslips
+                </>
+              )}
             </div>
           </div>
 
@@ -109,10 +192,10 @@ export default function Login() {
           )}
 
           <form onSubmit={handleSubmit} noValidate>
-            {/* Admin Username or Email */}
+            {/* Username or Email */}
             <div className="login-form-group">
               <label className="login-form-label" htmlFor="username">
-                Admin Username or Email <span className="required-star">*</span>
+                {portalType === 'admin' ? 'Admin Username or Email' : 'Member Email or Username'} <span className="required-star">*</span>
               </label>
               <div className="login-input-box">
                 <span className="login-input-icon">
@@ -126,7 +209,7 @@ export default function Login() {
                   type="text"
                   name="username"
                   required
-                  placeholder="Enter username or email"
+                  placeholder={portalType === 'admin' ? 'Enter admin username or email' : 'Enter your registered email or username'}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="login-text-input"
@@ -196,7 +279,7 @@ export default function Login() {
                 </>
               ) : (
                 <>
-                  <span>Sign In to Workspace</span>
+                  <span>{portalType === 'admin' ? 'Sign In to Workspace' : 'Sign In as Member'}</span>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="5" y1="12" x2="19" y2="12"></line>
                     <polyline points="12 5 19 12 12 19"></polyline>
@@ -206,7 +289,12 @@ export default function Login() {
             </button>
           </form>
 
-
+          {/* User Portal Helper Footer */}
+          {portalType === 'user' && (
+            <div style={{ marginTop: '14px', textAlign: 'center', fontSize: '0.78rem', color: 'rgba(255, 255, 255, 0.76)' }}>
+              Need to register as a new member? Use the organization link provided by your admin.
+            </div>
+          )}
         </main>
       </div>
     </div>

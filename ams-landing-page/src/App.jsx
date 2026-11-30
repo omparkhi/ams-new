@@ -53,6 +53,11 @@ export default function App() {
           <Route path="/signup/onboard" element={<Signup />} />
           <Route path="/login" element={<Login />} />
 
+          <Route path="/user/login" element={<Login />} />
+          <Route path="/user/signup" element={<OrgKioskPortal defaultMode="signup" />} />
+          <Route path="/student/login" element={<Navigate to="/login?portal=user" replace />} />
+          <Route path="/student/signup" element={<Navigate to="/user/signup" replace />} />
+
           {/* Public Dedicated Organization Kiosk Portal (Isolated from Admin) */}
           <Route path="/kiosk/:orgSlug" element={<OrgKioskPortal />} />
           <Route path="/:orgSlug/kiosk" element={<OrgKioskPortal />} />

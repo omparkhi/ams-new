@@ -18,6 +18,14 @@ from app.utils.db_utils import (
     fetch_student_by_email,
     fetch_company_by_code_or_slug
 )
+import os
+import base64
+from app.utils.attendance_utils import (
+    log_attendance,
+    read_attendance_from_db,
+    format_time_ist,
+    TEMP_CHECKIN_IMAGES_DIR
+)
 from .auth import token_required, generate_token
 from . import api_bp
 
@@ -566,3 +574,103 @@ def export_student_attendance(current_user):
     finally:
         conn.close()
 
+
+
+@api_bp.route('/student/punch', methods=['POST'])
+@api_bp.route('/user/punch', methods=['POST'])
+@token_required
+def student_punch(current_user):
+    """
+    Self-service punch (Clock In / Clock Out) for the authenticated student/user.
+    Supports action: 'checkin', 'checkout', or 'auto'.
+    """
+    company_id = current_user.get('company_id')
+    student_name = current_user.get('student_name') or current_user.get('username')
+
+    if not company_id or not student_name:
+        return jsonify({'error': 'Unauthorized user session.'}), 401
+
+    data = request.get_json(silent=True) or {}
+    action = (data.get('action') or 'auto').strip().lower()
+    image_data = data.get('image')
+
+    now = get_ist_now()
+    date_str = now.strftime('%d/%m/%Y')
+    time_str = now.strftime('%H:%M:%S')
+
+    attendance = read_attendance_from_db(company_id)
+    today_records = [r for r in attendance if r[0] == student_name and r[1] == date_str]
+
+    # Save optional selfie image
+    if image_data and isinstance(image_data, str) and ',' in image_data:
+        try:
+            _, encoded = image_data.split(',', 1)
+            img_bytes = base64.b64decode(encoded)
+            snap_file = f"{company_id}_{student_name}_{date_str.replace('/', '-')}.jpg"
+            snap_path = os.path.join(TEMP_CHECKIN_IMAGES_DIR, snap_file)
+            with open(snap_path, 'wb') as sf:
+                sf.write(img_bytes)
+        except Exception:
+            pass
+
+    has_checked_in = bool(today_records and today_records[-1][2])
+    has_checked_out = bool(today_records and today_records[-1][3])
+
+    if action == 'auto':
+        if not has_checked_in:
+            action = 'checkin'
+        elif not has_checked_out:
+            action = 'checkout'
+        else:
+            return jsonify({
+                'success': True,
+                'already_completed': True,
+                'message': f'Attendance for today ({date_str}) is already completed.',
+                'in_time': format_time_ist(today_records[-1][2]),
+                'out_time': format_time_ist(today_records[-1][3]),
+                'hours': today_records[-1][6] if len(today_records[-1]) > 6 else '0',
+                'day_status': today_records[-1][7] if len(today_records[-1]) > 7 else 'Present'
+            }), 200
+
+    if action == 'checkin':
+        if has_checked_in:
+            return jsonify({
+                'error': f'You have already clocked in today at {format_time_ist(today_records[-1][2])}.'
+            }), 400
+
+        success, expected_checkout, day_status = log_attendance(company_id, student_name, 'checkin')
+        if success:
+            return jsonify({
+                'success': True,
+                'action': 'checkin',
+                'message': f'Clock-In recorded successfully at {format_time_ist(time_str)}!',
+                'in_time': format_time_ist(time_str),
+                'expected_checkout': format_time_ist(expected_checkout),
+                'day_status': day_status
+            }), 200
+        else:
+            return jsonify({'error': 'Failed to record Clock-In.'}), 500
+
+    elif action == 'checkout':
+        if not has_checked_in:
+            return jsonify({'error': 'You must clock in before clocking out.'}), 400
+        if has_checked_out:
+            return jsonify({
+                'error': f'You have already clocked out today at {format_time_ist(today_records[-1][3])}.'
+            }), 400
+
+        success, hours_val, day_status = log_attendance(company_id, student_name, 'checkout')
+        if success:
+            return jsonify({
+                'success': True,
+                'action': 'checkout',
+                'message': f'Clock-Out recorded successfully at {format_time_ist(time_str)}! Total hours: {hours_val}.',
+                'out_time': format_time_ist(time_str),
+                'hours': hours_val,
+                'day_status': day_status
+            }), 200
+        else:
+            return jsonify({'error': 'Failed to record Clock-Out.'}), 500
+
+    else:
+        return jsonify({'error': f'Invalid action "{action}".'}), 400
