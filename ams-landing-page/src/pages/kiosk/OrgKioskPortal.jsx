@@ -1,55 +1,59 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
+import { Lottie } from 'lottie-react';
+import loaderAnimation from '../../assets/Loader.json';
 import api from '../../services/api';
 import { formatTimeIST, getLiveTimeIST } from '../../utils/timeUtils';
+import '../auth/Login.css';
 import './OrgKioskPortal.css';
 
 export default function OrgKioskPortal() {
   const { orgSlug } = useParams();
   const slug = (orgSlug || '').trim().toLowerCase();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { userLogin, userRegister } = useAuth();
 
-  // Organization & Auth state
+  // Organization data state
   const [orgData, setOrgData] = useState(null);
   const [loadingOrg, setLoadingOrg] = useState(true);
   const [orgError, setOrgError] = useState('');
 
-  const storageKey = `ams_kiosk_token_${slug}`;
-  const [kioskToken, setKioskToken] = useState(() => localStorage.getItem(storageKey) || '');
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
-  const [pinSubmitting, setPinSubmitting] = useState(false);
+  // Primary view: 'auth' (Sign In / Sign Up) or 'camera' (Front-Desk Face Scanner)
+  const initialView = searchParams.get('mode') === 'camera' ? 'camera' : 'auth';
+  const [view, setView] = useState(initialView);
 
-  // Active view tab in unlocked kiosk: 'scan' (Check-in/out) or 'enroll' (Self-enrollment)
-  const [activeTab, setActiveTab] = useState('scan');
+  // Auth Mode: 'signin' or 'signup'
+  const initialAuthMode = searchParams.get('signup') === 'true' ? 'signup' : 'signin';
+  const [authMode, setAuthMode] = useState(initialAuthMode);
+
+  // Auth Form Fields
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [orgPin, setOrgPin] = useState(searchParams.get('code') || '');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  // Form Submitting & Alerts
+  const [submitting, setSubmitting] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  // Live IST Clock
   const [liveTime, setLiveTime] = useState(getLiveTimeIST());
-
-  // Webcams
-  const videoRef = useRef(null);
-  const canvasRef = useRef(null);
-  const [streamActive, setStreamActive] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [scanMessage, setScanMessage] = useState('');
-  const [scanError, setScanError] = useState('');
-  const [successModal, setSuccessModal] = useState(null);
-
-  // Enrollment state
-  const [enrollName, setEnrollName] = useState('');
-  const [enrollCapturing, setEnrollCapturing] = useState(false);
-  const [enrollProgress, setEnrollProgress] = useState(0);
-  const [enrollStatus, setEnrollStatus] = useState({ text: '', type: '' });
-
-  // 1. Live 12-Hour IST Clock (updates every second)
   useEffect(() => {
-    const timer = setInterval(() => {
-      setLiveTime(getLiveTimeIST());
-    }, 1000);
+    const timer = setInterval(() => setLiveTime(getLiveTimeIST()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  // 2. Fetch Public Organization Info
+  // 1. Fetch Public Organization Data
   useEffect(() => {
     if (!slug) {
-      setOrgError('No organization identifier provided.');
+      setOrgError('No organization identifier provided in terminal URL.');
       setLoadingOrg(false);
       return;
     }
@@ -60,8 +64,12 @@ export default function OrgKioskPortal() {
       try {
         const res = await api.request(`/kiosk/org/${slug}`);
         setOrgData(res);
+        // Pre-fill PIN if available and not yet set
+        if (res.kiosk_pin && !orgPin) {
+          setOrgPin(res.kiosk_pin);
+        }
       } catch (err) {
-        setOrgError(err.message || 'Organization not found. Please verify the URL.');
+        setOrgError(err.message || 'Organization not found. Please verify your terminal link.');
       } finally {
         setLoadingOrg(false);
       }
@@ -70,9 +78,107 @@ export default function OrgKioskPortal() {
     fetchOrg();
   }, [slug]);
 
-  // 3. Setup Webcam for Active Tab
+  // --------------------------------------------------------------------------
+  // AUTHENTICATION: Sign In & Create Account Handlers
+  // --------------------------------------------------------------------------
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setSuccessMsg('');
+
+    if (authMode === 'signin') {
+      if (!loginIdentifier.trim()) {
+        setAuthError('Please enter your email address or username.');
+        return;
+      }
+      if (!password) {
+        setAuthError('Please enter your password.');
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        await userLogin(loginIdentifier.trim(), password);
+        setSuccessMsg('Sign in successful! Entering dashboard...');
+        setTimeout(() => {
+          navigate('/user/dashboard', { replace: true });
+        }, 500);
+      } catch (err) {
+        setAuthError(err.message || 'Invalid credentials. Please verify your email/username and password.');
+        setSubmitting(false);
+      }
+    } else {
+      // Sign Up (Create Account)
+      if (!fullName.trim()) {
+        setAuthError('Please provide your full name.');
+        return;
+      }
+      if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        setAuthError('Please provide a valid work or personal email address.');
+        return;
+      }
+      if (!password || password.length < 6) {
+        setAuthError('Password must be at least 6 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setAuthError('Passwords do not match. Please re-enter your password.');
+        return;
+      }
+
+      const effectivePin = (orgPin || orgData?.kiosk_pin || '').trim();
+      if (!effectivePin && !slug) {
+        setAuthError('Organization access code or PIN is required.');
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        await userRegister({
+          name: fullName.trim(),
+          email: email.trim(),
+          password: password,
+          code: effectivePin,
+          slug: slug
+        });
+        setSuccessMsg('Account created successfully! Loading your dashboard...');
+        setTimeout(() => {
+          navigate('/user/dashboard', { replace: true });
+        }, 600);
+      } catch (err) {
+        setAuthError(err.message || 'Account registration failed. Please try again.');
+        setSubmitting(false);
+      }
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // CAMERA SCANNER: Hardware Webcam & Attendance Capture Logic
+  // --------------------------------------------------------------------------
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const [streamActive, setStreamActive] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [scanMessage, setScanMessage] = useState('');
+  const [scanError, setScanError] = useState('');
+  const [successModal, setSuccessModal] = useState(null);
+
   useEffect(() => {
-    if (!kioskToken) return;
+    if (successModal) {
+      const t = setTimeout(() => setSuccessModal(null), 3800);
+      return () => clearTimeout(t);
+    }
+  }, [successModal]);
+
+  useEffect(() => {
+    if (view !== 'camera') {
+      if (videoRef.current && videoRef.current.srcObject) {
+        videoRef.current.srcObject.getTracks().forEach((t) => t.stop());
+        videoRef.current.srcObject = null;
+      }
+      setStreamActive(false);
+      return;
+    }
 
     let stream = null;
     navigator.mediaDevices.getUserMedia({
@@ -86,95 +192,22 @@ export default function OrgKioskPortal() {
         }
       })
       .catch((err) => {
-        console.error('Kiosk camera access error:', err);
-        setScanError('Unable to access camera. Please allow webcam permission.');
+        console.error('Camera access error:', err);
+        setScanError('Unable to access webcam. Please ensure camera permissions are allowed in your browser.');
       });
 
     return () => {
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
+      if (stream) stream.getTracks().forEach((t) => t.stop());
       setStreamActive(false);
     };
-  }, [kioskToken, activeTab]);
+  }, [view]);
 
-  // 4. Auto-dismiss Success Modal after 3.8s
-  useEffect(() => {
-    if (successModal) {
-      const t = setTimeout(() => {
-        setSuccessModal(null);
-      }, 3800);
-      return () => clearTimeout(t);
-    }
-  }, [successModal]);
-
-  // 5. Handle PIN Submission
-  const handleVerifyPin = async (e) => {
-    e.preventDefault();
-    setPinError('');
-    if (!pinInput.trim()) {
-      setPinError('Please enter the 6-digit Kiosk PIN.');
-      return;
-    }
-
-    setPinSubmitting(true);
-    try {
-      const res = await api.request('/kiosk/verify-pin', {
-        method: 'POST',
-        body: { slug: slug, pin: pinInput.trim() }
-      });
-
-      if (res.token) {
-        localStorage.setItem(storageKey, res.token);
-        setKioskToken(res.token);
-        setPinInput('');
-      } else {
-        throw new Error('Verification failed. Invalid token received.');
-      }
-    } catch (err) {
-      setPinError(err.message || 'Incorrect Kiosk PIN. Please contact your organization administrator.');
-    } finally {
-      setPinSubmitting(false);
-    }
-  };
-
-  // Lock Kiosk (Log out from kiosk session)
-  const handleLockKiosk = () => {
-    if (window.confirm('Lock this kiosk device? The access PIN will be required to unlock.')) {
-      localStorage.removeItem(storageKey);
-      setKioskToken('');
-    }
-  };
-
-  // Helper to obtain browser GPS coordinates (zero-cost HTML5 geolocation)
-  const getCoordinates = () => {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) {
-        resolve({ latitude: null, longitude: null });
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          resolve({
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude
-          });
-        },
-        () => {
-          resolve({ latitude: null, longitude: null });
-        },
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
-      );
-    });
-  };
-
-  // 6. Capture Attendance Scan
   const handleCaptureAttendance = async () => {
-    if (!videoRef.current || !canvasRef.current || !streamActive) return;
+    if (!videoRef.current || !canvasRef.current || !streamActive || isProcessing) return;
 
     setIsProcessing(true);
     setScanError('');
-    setScanMessage('Verifying location & facial biometrics...');
+    setScanMessage('Verifying biometric facial features & shift rules...');
 
     try {
       const canvas = canvasRef.current;
@@ -186,22 +219,18 @@ export default function OrgKioskPortal() {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const imageData = canvas.toDataURL('image/jpeg', 0.88);
 
-      // Acquire GPS coordinates in parallel with image frame
-      const coords = await getCoordinates();
-
       const result = await api.request('/kiosk/scan', {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${kioskToken}`
+          'Authorization': `Bearer ${localStorage.getItem(`ams_kiosk_token_${slug}`) || ''}`
         },
         body: {
           image: imageData,
-          latitude: coords.latitude,
-          longitude: coords.longitude
+          slug: slug
         }
       });
 
-      setScanMessage(result.message || 'Scan completed');
+      setScanMessage(result.message || 'Attendance scan complete');
 
       if (result.name && result.name !== 'Unknown') {
         const isCheckout = result.status === 'checkout_success';
@@ -217,98 +246,36 @@ export default function OrgKioskPortal() {
           message: result.message || 'Attendance verified successfully!'
         });
       } else {
-        setScanError(result.message || 'Face not recognized. If you are new, please register first using the "New Member Register" tab above.');
+        setScanError(result.message || 'Face not recognized. If you are new, please create an account using the Sign Up form.');
       }
     } catch (err) {
-      setScanError(err.message || 'Verification error. Please retry.');
+      setScanError(err.message || 'Verification error. Please retry or sign in manually.');
       setScanMessage('');
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // 7. Handle 20-frame Biometric Self-Enrollment
-  const handleSelfEnroll = async (e) => {
-    e.preventDefault();
-    if (!enrollName.trim()) {
-      setEnrollStatus({ text: 'Please enter your full name.', type: 'error' });
-      return;
-    }
-    if (!videoRef.current || !canvasRef.current || !streamActive) {
-      setEnrollStatus({ text: 'Webcam not active. Please allow camera permissions.', type: 'error' });
-      return;
-    }
-
-    setEnrollCapturing(true);
-    setEnrollProgress(0);
-    setEnrollStatus({ text: 'Align face. Capturing 20 facial vector frames...', type: 'info' });
-
-    const canvas = canvasRef.current;
-    const video = videoRef.current;
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
-    const ctx = canvas.getContext('2d');
-
-    const frames = [];
-    const totalFrames = 20;
-
-    for (let i = 0; i < totalFrames; i++) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      frames.push(canvas.toDataURL('image/jpeg', 0.85));
-      setEnrollProgress(Math.round(((i + 1) / totalFrames) * 100));
-      await new Promise(r => setTimeout(r, 140)); // 140ms burst interval
-    }
-
-    setEnrollStatus({ text: 'Extracting 128-d biometrics & registering profile...', type: 'info' });
-
-    try {
-      const res = await api.request('/students/enroll', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${kioskToken}`
-        },
-        body: {
-          name: enrollName.trim(),
-          images: frames
-        }
-      });
-
-      setEnrollStatus({
-        text: `Student "${enrollName.trim()}" enrolled successfully! You can now mark attendance.`,
-        type: 'success'
-      });
-      setEnrollName('');
-      setEnrollProgress(0);
-
-      // Auto-switch to Scan tab after 2.5 seconds
-      setTimeout(() => {
-        setActiveTab('scan');
-        setEnrollStatus({ text: '', type: '' });
-      }, 2500);
-    } catch (err) {
-      setEnrollStatus({ text: err.message || 'Failed to complete biometric enrollment.', type: 'error' });
-    } finally {
-      setEnrollCapturing(false);
-    }
-  };
-
-  // If Organization Not Found or Error
+  // --------------------------------------------------------------------------
+  // RENDER: Loading & Error States
+  // --------------------------------------------------------------------------
   if (loadingOrg) {
     return (
-      <div className="kiosk-portal-page">
-        <div className="kiosk-portal-hero">
-          <div className="kiosk-portal-card" style={{ textAlign: 'center', color: '#64748B', padding: '40px 20px' }}>
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 1.2s linear infinite', margin: '0 auto 12px auto', display: 'block', color: '#6857DF' }}>
-              <line x1="12" y1="2" x2="12" y2="6"></line>
-              <line x1="12" y1="18" x2="12" y2="22"></line>
-              <line x1="4.93" y1="4.93" x2="7.76" y2="7.76"></line>
-              <line x1="16.24" y1="16.24" x2="19.07" y2="19.07"></line>
-              <line x1="2" y1="12" x2="6" y2="12"></line>
-              <line x1="18" y1="12" x2="22" y2="12"></line>
-              <line x1="4.93" y1="19.07" x2="7.76" y2="16.24"></line>
-              <line x1="16.24" y1="7.76" x2="19.07" y2="4.93"></line>
-            </svg>
-            <p style={{ margin: 0, fontSize: '0.94rem', fontWeight: 500 }}>Connecting to Organization Attendance Kiosk...</p>
+      <div className="attendify-login-page">
+        <div className="login-hero-container">
+          <img src="/images/693f7a801b0f40ebff9c2e56_Mask%20group%20%284%29.png" alt="" className="login-hero-texture" />
+          <div className="login-hero-top-glow" />
+          <div style={{ textAlign: 'center', color: '#FFFFFF', zIndex: 10 }}>
+            <div style={{
+              width: '42px',
+              height: '42px',
+              border: '3px solid rgba(255,255,255,0.25)',
+              borderTopColor: '#FFFFFF',
+              borderRadius: '50%',
+              animation: 'spin 1s linear infinite',
+              margin: '0 auto 16px auto'
+            }} />
+            <p style={{ fontSize: '0.96rem', fontWeight: 600 }}>Connecting to Organization Terminal...</p>
           </div>
         </div>
       </div>
@@ -317,20 +284,22 @@ export default function OrgKioskPortal() {
 
   if (orgError) {
     return (
-      <div className="kiosk-portal-page">
-        <div className="kiosk-portal-hero">
-          <div className="kiosk-portal-card" style={{ textAlign: 'center', padding: '36px 24px' }}>
+      <div className="attendify-login-page">
+        <div className="login-hero-container">
+          <img src="/images/693f7a801b0f40ebff9c2e56_Mask%20group%20%284%29.png" alt="" className="login-hero-texture" />
+          <div className="login-hero-top-glow" />
+          <div className="login-card-container" style={{ textAlign: 'center', zIndex: 10 }}>
             <div style={{ width: '48px', height: '48px', margin: '0 auto 12px auto', borderRadius: '50%', background: '#FEF2F2', color: '#EF4444', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="12" y1="8" x2="12" y2="12"></line>
-                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
             </div>
-            <h3 style={{ fontSize: '1.15rem', color: '#1E293B', margin: '0 0 6px 0' }}>Organization Not Found</h3>
-            <p style={{ fontSize: '0.86rem', color: '#64748B', margin: '0 0 18px 0' }}>{orgError}</p>
-            <Link to="/login" className="kiosk-action-btn secondary" style={{ textDecoration: 'none' }}>
-              Sign In to Attendify
+            <h2 className="login-card-title">Terminal Link Not Found</h2>
+            <p style={{ fontSize: '0.86rem', color: '#565479', margin: '8px 0 20px 0' }}>{orgError}</p>
+            <Link to="/login" className="login-submit-btn" style={{ textDecoration: 'none' }}>
+              <span>Go to Main Sign In</span>
             </Link>
           </div>
         </div>
@@ -338,351 +307,474 @@ export default function OrgKioskPortal() {
     );
   }
 
+  // --------------------------------------------------------------------------
+  // MAIN RENDER: EXACTLY SIMILAR SIGN IN & SIGN UP PAGE (Matching Main Site)
+  // --------------------------------------------------------------------------
   return (
-    <div className="kiosk-portal-page">
-      <div className="kiosk-portal-hero">
-        {/* Background Texture matching Signup */}
+    <div className="attendify-login-page">
+      <div className="login-hero-container">
+        {/* Exact Hero Texture - Smoothly masked matching Home & Login */}
         <img
           src="/images/693f7a801b0f40ebff9c2e56_Mask%20group%20%284%29.png"
           alt=""
-          className="kiosk-hero-texture"
+          className="login-hero-texture"
           loading="lazy"
         />
+        <div className="login-hero-top-glow" />
 
-        {/* Header */}
-        <header className="kiosk-portal-header">
-          <div className="kiosk-brand-row">
-            <Link to="/" title="Attendify Home">
-              <img src="/attendify-logo.png" alt="Attendify" className="kiosk-logo-img" />
-            </Link>
-            <span className="kiosk-live-clock-badge">
-              <span className="kiosk-live-pulse-dot" />
+        {/* Centered Lottie Loader Overlay during Submit */}
+        {submitting && (
+          <div className="login-loader-overlay">
+            <div className="login-loader-container">
+              <Lottie
+                src={loaderAnimation}
+                autoplay={true}
+                loop={true}
+                style={{ width: 140, height: 140 }}
+              />
+              <span>{successMsg || 'Authenticating with Workspace...'}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Top Navbar matching Main Site */}
+        <nav className="login-top-nav" aria-label="Terminal Navigation">
+          <Link to="/" className="login-nav-logo" title="Attendify Home">
+            <img src="/attendify-logo.png" alt="Attendify" />
+          </Link>
+
+          <div className="login-nav-right">
+            {/* Live IST Clock */}
+            <span style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 14px',
+              background: 'rgba(255, 255, 255, 0.22)',
+              border: '1px solid rgba(255, 255, 255, 0.35)',
+              borderRadius: '20px',
+              color: '#FFFFFF',
+              fontSize: '0.82rem',
+              fontWeight: 600,
+              backdropFilter: 'blur(4px)'
+            }}>
+              <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#10B981', boxShadow: '0 0 8px #10B981' }} />
               <span>{liveTime} IST</span>
             </span>
-          </div>
-          <h1 className="kiosk-portal-title">{orgData?.company_name}</h1>
-          <p className="kiosk-portal-subtitle">
-            Contactless Face Attendance Kiosk • Shift {orgData?.check_in_time} – {orgData?.check_out_time}
-          </p>
-        </header>
 
-        {/* CARD CONTAINER */}
-        <main className="kiosk-portal-card">
-          {/* ===================================================================
-              VIEW 1: PIN AUTHENTICATION GATE (Locked)
-              =================================================================== */}
-          {!kioskToken ? (
-            <div className="kiosk-pin-gate">
-              <div className="kiosk-pin-icon-wrap">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                </svg>
-              </div>
+            {/* Organization Tag */}
+            <span style={{
+              padding: '6px 14px',
+              background: 'rgba(255, 255, 255, 0.22)',
+              border: '1px solid rgba(255, 255, 255, 0.35)',
+              borderRadius: '20px',
+              color: '#FFFFFF',
+              fontSize: '0.84rem',
+              fontWeight: 600,
+              backdropFilter: 'blur(4px)'
+            }}>
+              {orgData?.company_name || 'Organization Workspace'}
+            </span>
 
-              <h2 style={{ fontSize: '1.2rem', fontWeight: 700, color: '#1E293B', margin: '0 0 4px 0' }}>
-                Enter Kiosk Access PIN
-              </h2>
-              <p style={{ fontSize: '0.84rem', color: '#64748B', margin: '0 auto 12px auto', maxWidth: '340px' }}>
-                Enter the 6-digit access code provided by <strong>{orgData?.company_name}</strong> to unlock attendance scanning on this device.
-              </p>
-
-              {pinError && (
-                <div className="kiosk-alert-error" role="alert">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <line x1="12" y1="8" x2="12" y2="12"></line>
-                    <line x1="12" y1="16" x2="12.01" y2="16"></line>
-                  </svg>
-                  <span>{pinError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleVerifyPin} noValidate>
-                <div className="kiosk-pin-input-box">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-                  </svg>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    maxLength={6}
-                    required
-                    placeholder="• • • • • •"
-                    value={pinInput}
-                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
-                    className="kiosk-pin-input"
-                    autoFocus
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={pinSubmitting || pinInput.length < 4}
-                  className="kiosk-action-btn"
-                >
-                  {pinSubmitting ? (
-                    <span>Verifying Access...</span>
-                  ) : (
-                    <>
-                      <span>Unlock Kiosk Terminal</span>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="9 18 15 12 9 6"></polyline>
-                      </svg>
-                    </>
-                  )}
-                </button>
-              </form>
-
-              <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid #E2E8F0', textAlign: 'center' }}>
-                <span style={{ fontSize: '0.84rem', color: '#64748B' }}>
-                  Student or Faculty Member?{' '}
-                </span>
-                <Link
-                  to={`/student/signup?slug=${slug}&code=${pinInput}`}
-                  style={{ fontSize: '0.84rem', color: '#6857DF', fontWeight: 600, textDecoration: 'none' }}
-                >
-                  Student Portal & Sign Up →
-                </Link>
-              </div>
-            </div>
-          ) : (
-            /* ===================================================================
-               VIEW 2: UNLOCKED DEDICATED KIOSK INTERFACE (2 Focused Tabs)
-               =================================================================== */
-            <div>
-              {/* Tabs Switcher */}
-              <div className="kiosk-tabs-bar">
-                <button
-                  type="button"
-                  className={`kiosk-tab-btn ${activeTab === 'scan' ? 'active' : ''}`}
-                  onClick={() => { setActiveTab('scan'); setScanError(''); setScanMessage(''); }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                    <circle cx="12" cy="13" r="4"></circle>
-                  </svg>
-                  <span>Mark Attendance</span>
-                </button>
-
-                <button
-                  type="button"
-                  className={`kiosk-tab-btn ${activeTab === 'enroll' ? 'active' : ''}`}
-                  onClick={() => { setActiveTab('enroll'); setEnrollStatus({ text: '', type: '' }); }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-                    <circle cx="8.5" cy="7" r="4"></circle>
-                    <line x1="20" y1="8" x2="20" y2="14"></line>
-                    <line x1="23" y1="11" x2="17" y2="11"></line>
-                  </svg>
-                  <span>New Member Register</span>
-                </button>
-              </div>
-
-              {/* Shared Hidden Canvas */}
-              <canvas ref={canvasRef} style={{ display: 'none' }} />
-
-              {/* TAB 1: MARK ATTENDANCE (SCAN) */}
-              {activeTab === 'scan' && (
-                <div style={{ textAlign: 'center' }}>
-                  <div className="kiosk-camera-viewport">
-                    <video ref={videoRef} autoPlay playsInline muted />
-                    <div className="kiosk-square-target">
-                      <span className="kiosk-corner top-left" />
-                      <span className="kiosk-corner top-right" />
-                      <span className="kiosk-corner bottom-left" />
-                      <span className="kiosk-corner bottom-right" />
-                      <div className="kiosk-face-guide" />
-                      <div className="kiosk-scan-laser" />
-                    </div>
-                  </div>
-
-                  {scanError && (
-                    <div className="kiosk-alert-error" role="alert" style={{ margin: '0 auto 10px auto', maxWidth: '360px' }}>
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                        <circle cx="12" cy="12" r="10"></circle>
-                        <line x1="12" y1="8" x2="12" y2="12"></line>
-                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
-                      </svg>
-                      <span>{scanError}</span>
-                    </div>
-                  )}
-
-                  {scanMessage && !scanError && (
-                    <p style={{ fontSize: '0.84rem', color: '#10B981', fontWeight: 600, margin: '0 0 10px 0' }}>
-                      {scanMessage}
-                    </p>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleCaptureAttendance}
-                    disabled={isProcessing || !streamActive}
-                    className="kiosk-action-btn"
-                    style={{ maxWidth: '360px', margin: '0 auto' }}
-                  >
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-                      <circle cx="12" cy="13" r="4"></circle>
-                    </svg>
-                    <span>{isProcessing ? 'Verifying Biometrics...' : 'Capture Image & Verify Attendance'}</span>
-                  </button>
-
-                  <p style={{ fontSize: '0.78rem', color: '#64748B', marginTop: '10px', marginBottom: 0 }}>
-                    Hold phone at eye level. Keep your full face (forehead to chin) inside the square.
-                  </p>
-                </div>
-              )}
-
-              {/* TAB 2: SELF ENROLLMENT */}
-              {activeTab === 'enroll' && (
-                <div>
-                  <form onSubmit={handleSelfEnroll} noValidate style={{ textAlign: 'center' }}>
-                    <div style={{ textAlign: 'left', marginBottom: '10px' }}>
-                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#1E293B', marginBottom: '4px' }}>
-                        Full Name <span style={{ color: '#EF4444' }}>*</span>
-                      </label>
-                      <div className="kiosk-pin-input-box" style={{ height: '38px', margin: 0, padding: '0 10px' }}>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94A3B8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                          <circle cx="12" cy="7" r="4"></circle>
-                        </svg>
-                        <input
-                          type="text"
-                          required
-                          placeholder="e.g. Priya Sharma"
-                          value={enrollName}
-                          onChange={(e) => setEnrollName(e.target.value)}
-                          className="signup-text-input"
-                          style={{ fontSize: '13px', letterSpacing: 'normal', textAlign: 'left' }}
-                          disabled={enrollCapturing}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="kiosk-camera-viewport">
-                      <video ref={videoRef} autoPlay playsInline muted />
-                      <div className="kiosk-square-target">
-                        <span className="kiosk-corner top-left" />
-                        <span className="kiosk-corner top-right" />
-                        <span className="kiosk-corner bottom-left" />
-                        <span className="kiosk-corner bottom-right" />
-                        <div className="kiosk-face-guide" />
-                        <div className="kiosk-scan-laser" />
-                      </div>
-                    </div>
-
-                    <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '4px 0 8px 0' }}>
-                      Hold device steady at eye level. Forehead, eyes, nose, and chin must all be inside the square.
-                    </p>
-
-                    {enrollCapturing && (
-                      <div style={{ margin: '8px 0' }}>
-                        <div className="kiosk-progress-track">
-                          <div className="kiosk-progress-fill" style={{ width: `${enrollProgress}%` }} />
-                        </div>
-                        <span style={{ fontSize: '0.78rem', color: '#6857DF', fontWeight: 600 }}>
-                          Capturing burst vectors: {enrollProgress}%
-                        </span>
-                      </div>
-                    )}
-
-                    {enrollStatus.text && (
-                      <div className={enrollStatus.type === 'error' ? 'kiosk-alert-error' : enrollStatus.type === 'success' ? 'kiosk-alert-success' : 'kiosk-alert-error'} style={{ background: enrollStatus.type === 'info' ? '#EEF2FF' : undefined, borderColor: enrollStatus.type === 'info' ? '#C7D2FE' : undefined, color: enrollStatus.type === 'info' ? '#4338CA' : undefined }}>
-                        <span>{enrollStatus.text}</span>
-                      </div>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={enrollCapturing || !enrollName.trim() || !streamActive}
-                      className="kiosk-action-btn"
-                    >
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-                      </svg>
-                      <span>{enrollCapturing ? 'Capturing 20 Vectors...' : 'Register 20 Biometric Vectors'}</span>
-                    </button>
-                  </form>
-                </div>
-              )}
-            </div>
-          )}
-        </main>
-
-        {/* Footer actions: Lock Device */}
-        {kioskToken && (
-          <button type="button" onClick={handleLockKiosk} className="kiosk-lock-link">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-            </svg>
-            <span>Lock Kiosk Device</span>
-          </button>
-        )}
-      </div>
-
-      {/* =========================================================================
-          VERIFICATION MODAL POPUP (Right Tick Animation)
-          ========================================================================= */}
-      {successModal && (
-        <div className="attendance-popup-overlay" onClick={() => setSuccessModal(null)}>
-          <div className="attendance-popup-card" onClick={(e) => e.stopPropagation()}>
-            <div className="attendance-tick-circle">
-              <svg className="attendance-tick-svg" viewBox="0 0 52 52">
-                <circle cx="26" cy="26" r="25" />
-                <path d="M14 27l7 7 17-17" />
-              </svg>
-            </div>
-
-            <div className={`attendance-popup-badge ${successModal.type}`}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-              {successModal.type === 'checkout'
-                ? 'Check-Out Verified'
-                : successModal.type === 'info'
-                ? 'Attendance Status'
-                : 'Check-In Verified'}
-            </div>
-
-            <h3 className="attendance-popup-name">{successModal.name}</h3>
-
-            {successModal.time && (
-              <div className="attendance-popup-time">
-                Recorded at {formatTimeIST(successModal.time)}
-              </div>
-            )}
-
-            {successModal.statusBadge && (
-              <div style={{ marginBottom: '10px' }}>
-                <span className="badge-status present" style={{ fontSize: '0.78rem', padding: '3px 10px' }}>
-                  {successModal.statusBadge}
-                </span>
-              </div>
-            )}
-
-            <p className="attendance-popup-msg">
-              {successModal.message}
-            </p>
-
+            {/* Toggle between User Portal & Face Camera Scanner */}
             <button
               type="button"
-              className="btn-solid-primary"
-              onClick={() => setSuccessModal(null)}
-              style={{ width: '100%', padding: '10px 20px', borderRadius: '12px', fontSize: '0.92rem' }}
+              onClick={() => { setView(view === 'camera' ? 'auth' : 'camera'); setScanError(''); setScanMessage(''); }}
+              className="login-nav-pill-btn"
+              style={{
+                cursor: 'pointer',
+                background: view === 'camera' ? '#FFFFFF' : 'rgba(255, 255, 255, 0.18)',
+                color: view === 'camera' ? '#6857DF' : '#FFFFFF',
+                border: '1px solid rgba(255, 255, 255, 0.40)'
+              }}
             >
-              Done
+              <span>{view === 'camera' ? '← Member Portal' : '📷 Camera Scanner'}</span>
             </button>
-
-            <div className="attendance-popup-progress" />
           </div>
+        </nav>
+
+        {/* =====================================================================
+            VIEW 1: SIGN IN / SIGN UP AUTHENTICATION CARD
+            ===================================================================== */}
+        {view === 'auth' && (
+          <main className="login-card-container" style={{ maxHeight: authMode === 'signup' ? '92vh' : 'auto', overflowY: 'auto' }}>
+            {/* Card Header inside the Box */}
+            <div className="login-card-header">
+              <h1 className="login-card-title">
+                {authMode === 'signin' ? 'Sign In' : 'Create Account'}
+              </h1>
+              <div className="login-footer-link-wrap">
+                {authMode === 'signin' ? (
+                  <>
+                    Don't have an account?{' '}
+                    <button
+                      type="button"
+                      className="login-footer-link"
+                      onClick={() => { setAuthMode('signup'); setAuthError(''); setSuccessMsg(''); }}
+                      style={{ background: 'none', border: 'none', padding: 0 }}
+                    >
+                      Sign Up
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      className="login-footer-link"
+                      onClick={() => { setAuthMode('signin'); setAuthError(''); setSuccessMsg(''); }}
+                      style={{ background: 'none', border: 'none', padding: 0 }}
+                    >
+                      Sign In
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Error Alert */}
+            {authError && (
+              <div className="login-alert-error" role="alert" style={{ marginBottom: '14px' }}>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '1px' }}>
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="8" x2="12" y2="12" />
+                  <line x1="12" y1="16" x2="12.01" y2="16" />
+                </svg>
+                <div>{authError}</div>
+              </div>
+            )}
+
+            {/* Success Alert */}
+            {successMsg && !submitting && (
+              <div style={{ padding: '10px 14px', background: '#ECFDF5', border: '1px solid #86EFAC', borderRadius: '10px', color: '#047857', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                  <polyline points="22 4 12 14.01 9 11.01" />
+                </svg>
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleAuthSubmit} noValidate>
+              {/* ----------------- SIGN UP MODE EXTRA FIELDS ----------------- */}
+              {authMode === 'signup' && (
+                <div className="login-form-group">
+                  <label className="login-form-label" htmlFor="fullName">
+                    Full Name <span className="required-star">*</span>
+                  </label>
+                  <div className="login-input-box">
+                    <span className="login-input-icon">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                        <circle cx="12" cy="7" r="4" />
+                      </svg>
+                    </span>
+                    <input
+                      id="fullName"
+                      type="text"
+                      required
+                      placeholder="e.g. Alex Johnson"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      className="login-text-input"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* ----------------- EMAIL ADDRESS ----------------- */}
+              <div className="login-form-group">
+                <label className="login-form-label" htmlFor="emailOrUser">
+                  {authMode === 'signup' ? 'Work / Personal Email' : 'Email Address or Username'} <span className="required-star">*</span>
+                </label>
+                <div className="login-input-box">
+                  <span className="login-input-icon">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                      <polyline points="22,6 12,13 2,6" />
+                    </svg>
+                  </span>
+                  <input
+                    id="emailOrUser"
+                    type={authMode === 'signup' ? 'email' : 'text'}
+                    required
+                    placeholder={authMode === 'signup' ? 'e.g. alex@example.com' : 'Enter username or email'}
+                    value={authMode === 'signup' ? email : loginIdentifier}
+                    onChange={(e) => authMode === 'signup' ? setEmail(e.target.value) : setLoginIdentifier(e.target.value)}
+                    className="login-text-input"
+                    autoComplete={authMode === 'signup' ? 'email' : 'username'}
+                  />
+                </div>
+              </div>
+
+              {/* ----------------- ACCESS PIN (Only in Signup) ----------------- */}
+              {authMode === 'signup' && (
+                <div className="login-form-group">
+                  <label className="login-form-label" htmlFor="kioskPin">
+                    Organization PIN / Access Code <span className="required-star">*</span>
+                  </label>
+                  <div className="login-input-box">
+                    <span className="login-input-icon">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                    </span>
+                    <input
+                      id="kioskPin"
+                      type="text"
+                      required
+                      placeholder="e.g. 385577"
+                      value={orgPin}
+                      onChange={(e) => setOrgPin(e.target.value)}
+                      className="login-text-input"
+                      style={{ letterSpacing: '1px', fontWeight: '600' }}
+                    />
+                  </div>
+                  {orgData?.company_name && (
+                    <div style={{ fontSize: '0.74rem', color: '#10B981', marginTop: '4px', fontWeight: 600 }}>
+                      ✓ Verified Organization: <strong>{orgData.company_name}</strong>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ----------------- PASSWORD ----------------- */}
+              <div className="login-form-group" style={{ marginBottom: authMode === 'signup' ? '12px' : '14px' }}>
+                <label className="login-form-label" htmlFor="authPassword">
+                  Password <span className="required-star">*</span>
+                </label>
+                <div className="login-input-box">
+                  <span className="login-input-icon">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                  </span>
+                  <input
+                    id="authPassword"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    placeholder={authMode === 'signup' ? 'Min 6 characters' : 'Enter your password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="login-text-input"
+                    autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="login-eye-toggle-btn"
+                    title={showPassword ? 'Hide password' : 'Show password'}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? (
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                        <line x1="1" y1="1" x2="23" y2="23" />
+                      </svg>
+                    ) : (
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="13" r="3" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* ----------------- CONFIRM PASSWORD (Only in Signup) ----------------- */}
+              {authMode === 'signup' && (
+                <div className="login-form-group" style={{ marginBottom: '14px' }}>
+                  <label className="login-form-label" htmlFor="confirmAuthPassword">
+                    Confirm Password <span className="required-star">*</span>
+                  </label>
+                  <div className="login-input-box">
+                    <span className="login-input-icon">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                    </span>
+                    <input
+                      id="confirmAuthPassword"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      required
+                      placeholder="Repeat your password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="login-text-input"
+                      autoComplete="new-password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      className="login-eye-toggle-btn"
+                      title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showConfirmPassword ? (
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                          <line x1="1" y1="1" x2="23" y2="23" />
+                        </svg>
+                      ) : (
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                          <circle cx="12" cy="13" r="3" />
+                        </svg>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Primary CTA Submit Button */}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="login-submit-btn"
+                style={{ marginTop: '16px' }}
+              >
+                {submitting ? (
+                  <>
+                    <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'spin 1s linear infinite' }}>
+                      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                    </svg>
+                    <span>{authMode === 'signup' ? 'Creating Account...' : 'Authenticating...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{authMode === 'signup' ? 'Create Account & Enter' : 'Sign In to Workspace'}</span>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                      <polyline points="12 5 19 12 12 19" />
+                    </svg>
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Quick Switch to Camera Scanner */}
+            <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid #EAEBF2', textAlign: 'center' }}>
+              <span style={{ fontSize: '0.84rem', color: '#565479' }}>
+                Need contactless attendance scanning?{' '}
+              </span>
+              <button
+                type="button"
+                onClick={() => { setView('camera'); setScanError(''); setScanMessage(''); }}
+                style={{ background: 'none', border: 'none', color: '#6857DF', fontWeight: 600, fontSize: '0.84rem', cursor: 'pointer', padding: 0 }}
+              >
+                Open Camera Scanner 📷
+              </button>
+            </div>
+          </main>
+        )}
+
+        {/* =====================================================================
+            VIEW 2: CONTACTLESS ATTENDANCE SCANNER (Webcam Biometric Terminal)
+            ===================================================================== */}
+        {view === 'camera' && (
+          <main className="login-card-container" style={{ maxWidth: '640px' }}>
+            <div className="login-card-header" style={{ marginBottom: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                <h1 className="login-card-title" style={{ fontSize: '1.25rem' }}>
+                  Front-Desk Attendance Scanner
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => setView('auth')}
+                  className="login-footer-link"
+                  style={{ background: 'none', border: 'none', padding: 0, fontWeight: 600 }}
+                >
+                  ← Back to Sign In
+                </button>
+              </div>
+              <p style={{ fontSize: '0.82rem', color: '#565479', margin: '4px 0 0 0' }}>
+                Align your face inside the viewfinder to mark check-in or check-out automatically.
+              </p>
+            </div>
+
+            {/* Scanner Webcam Viewport */}
+            <div className="kiosk-camera-viewport" style={{ position: 'relative', width: '100%', height: '340px', background: '#0F172A', borderRadius: '14px', overflow: 'hidden' }}>
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+              <canvas ref={canvasRef} style={{ display: 'none' }} />
+
+              {/* Viewfinder Target Overlay */}
+              <div className="kiosk-target-reticle" style={{ pointerEvents: 'none' }}>
+                <div className="reticle-corner top-left" />
+                <div className="reticle-corner top-right" />
+                <div className="reticle-corner bottom-left" />
+                <div className="reticle-corner bottom-right" />
+              </div>
+
+              {!streamActive && (
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF', fontSize: '0.90rem', padding: '20px', textAlign: 'center' }}>
+                  Starting webcam stream... Please ensure camera permission is allowed.
+                </div>
+              )}
+            </div>
+
+            {/* Status & Messages */}
+            {scanMessage && !scanError && (
+              <div style={{ marginTop: '10px', padding: '8px 12px', background: '#F0EFFF', color: '#6857DF', borderRadius: '8px', fontSize: '0.84rem', textAlign: 'center', fontWeight: 600 }}>
+                {scanMessage}
+              </div>
+            )}
+            {scanError && (
+              <div className="login-alert-error" style={{ marginTop: '10px' }}>
+                <span>{scanError}</span>
+              </div>
+            )}
+
+            {/* Trigger Capture Button */}
+            <button
+              type="button"
+              onClick={handleCaptureAttendance}
+              disabled={isProcessing || !streamActive}
+              className="login-submit-btn"
+              style={{ marginTop: '14px' }}
+            >
+              <span>{isProcessing ? 'Verifying Face Biometrics...' : 'Scan & Mark Attendance Now'}</span>
+            </button>
+          </main>
+        )}
+
+        {/* Success Modal Popup for Scanner */}
+        {successModal && (
+          <div className="kiosk-success-overlay">
+            <div className="kiosk-success-card">
+              <div className="success-icon-wrap" style={{ background: '#ECFDF5', color: '#10B981' }}>
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </div>
+              <h3 style={{ fontSize: '1.25rem', color: '#1E293B', margin: '8px 0 4px 0' }}>{successModal.name}</h3>
+              <div className="status-badge" style={{ display: 'inline-block', padding: '4px 12px', background: '#ECFDF5', color: '#065F46', borderRadius: '12px', fontWeight: 700, fontSize: '0.82rem', marginBottom: '8px' }}>
+                {successModal.statusBadge}
+              </div>
+              <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#322B80', marginBottom: '4px' }}>
+                {successModal.time}
+              </div>
+              <p style={{ fontSize: '0.84rem', color: '#64748B', margin: 0 }}>{successModal.message}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Link to Admin Login */}
+        <div style={{ position: 'relative', zIndex: 10, textAlign: 'center', marginTop: '16px', fontSize: '0.80rem', color: 'rgba(255, 255, 255, 0.85)' }}>
+          Are you an organization administrator?{' '}
+          <Link to="/login" style={{ color: '#FFFFFF', fontWeight: 600, textDecoration: 'underline' }}>
+            Sign In as Admin →
+          </Link>
         </div>
-      )}
+      </div>
     </div>
   );
 }
-

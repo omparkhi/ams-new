@@ -206,17 +206,7 @@ export default function Login() {
             </button>
           </form>
 
-          <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid #EAEBF2', textAlign: 'center' }}>
-            <span style={{ fontSize: '0.84rem', color: '#565479' }}>
-              Are you a student or faculty member?{' '}
-            </span>
-            <Link
-              to="/student/login"
-              style={{ fontSize: '0.84rem', color: '#6857DF', fontWeight: 600, textDecoration: 'none' }}
-            >
-              Student Portal →
-            </Link>
-          </div>
+
         </main>
       </div>
     </div>

@@ -29,6 +29,8 @@ def get_ist_now():
 
 @api_bp.route('/student/signup', methods=['POST'])
 @api_bp.route('/student/register', methods=['POST'])
+@api_bp.route('/user/signup', methods=['POST'])
+@api_bp.route('/user/register', methods=['POST'])
 def student_signup():
     """
     Student self-service registration using organization code.
@@ -36,14 +38,14 @@ def student_signup():
     """
     data = request.get_json(silent=True) or {}
 
-    student_name = data.get('student_name', '').strip()
+    student_name = (data.get('student_name') or data.get('name') or data.get('full_name') or data.get('username') or '').strip()
     email = data.get('email', '').strip().lower()
     password = data.get('password', '').strip()
-    code = data.get('code', '').strip()
+    code = (data.get('code') or data.get('pin') or '').strip()
     slug = data.get('slug', '').strip().lower()
 
     if not student_name or len(student_name) < 2:
-        return jsonify({'error': 'Please provide your full student name.'}), 400
+        return jsonify({'error': 'Please provide your full name.'}), 400
 
     if not email or not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', email):
         return jsonify({'error': 'Please enter a valid email address.'}), 400
@@ -89,7 +91,7 @@ def student_signup():
         )
         if cursor.fetchone():
             return jsonify({
-                'error': f'A student named "{student_name}" is already registered in {company_name}. If this is you, please sign in.'
+                'error': f'A user named "{student_name}" is already registered in {company_name}. If this is you, please sign in.'
             }), 409
 
         # Hash password securely
@@ -135,7 +137,7 @@ def student_signup():
 
         return jsonify({
             'success': True,
-            'message': f'Welcome, {student_name}! Your student account is active.',
+            'message': f'Welcome, {student_name}! Your account is active.',
             'token': token,
             'user': {
                 'student_id': student_id,
@@ -157,6 +159,7 @@ def student_signup():
 
 
 @api_bp.route('/student/login', methods=['POST'])
+@api_bp.route('/user/login', methods=['POST'])
 def student_login():
     """
     Student login endpoint. Validates credentials and returns student JWT token.
@@ -186,7 +189,7 @@ def student_login():
                 conn.close()
 
     if not student:
-        return jsonify({'error': 'No student account found with this email. Please sign up first.'}), 401
+        return jsonify({'error': 'No account found with this email. Please sign up first.'}), 401
 
     if not check_password_hash(student['password_hash'], password):
         return jsonify({'error': 'Incorrect password. Please verify and try again.'}), 401
@@ -238,6 +241,7 @@ def student_login():
 
 
 @api_bp.route('/student/verify-code', methods=['GET'])
+@api_bp.route('/user/verify-code', methods=['GET'])
 def verify_org_code():
     """
     Verifies an organization code or slug and returns public company information.
@@ -264,6 +268,7 @@ def verify_org_code():
 
 
 @api_bp.route('/student/dashboard', methods=['GET'])
+@api_bp.route('/user/dashboard', methods=['GET'])
 @token_required
 def get_student_dashboard(current_user):
     """
@@ -427,6 +432,7 @@ def get_student_dashboard(current_user):
 
 
 @api_bp.route('/student/export-attendance', methods=['GET'])
+@api_bp.route('/user/export-attendance', methods=['GET'])
 @token_required
 def export_student_attendance(current_user):
     """
@@ -483,7 +489,7 @@ def export_student_attendance(current_user):
         # Subtitle Row
         ws.merge_cells("A2:G2")
         sub_cell = ws["A2"]
-        sub_cell.value = f"Student: {student_name}   |   Organization: {current_user.get('company_name', company_id)}   |   Exported: {datetime.now().strftime('%d %b %Y, %I:%M %p')}"
+        sub_cell.value = f"Name: {student_name}   |   Organization: {current_user.get('company_name', company_id)}   |   Exported: {datetime.now().strftime('%d %b %Y, %I:%M %p')}"
         sub_cell.fill = header_fill
         sub_cell.font = sub_font
         sub_cell.alignment = Alignment(horizontal="center", vertical="center")

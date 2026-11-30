@@ -338,7 +338,7 @@ def get_current_user(current_user):
         finally:
             conn.close()
 
-    if role == 'student':
+    if role in ('student', 'user'):
         return jsonify({
             'username': current_user.get('username') or current_user.get('student_name'),
             'student_id': current_user.get('student_id'),

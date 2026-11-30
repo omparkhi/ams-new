@@ -93,6 +93,9 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const userLogin = studentLogin;
+  const userRegister = studentRegister;
+
   const logout = () => {
     api.setToken(null);
     setToken(null);
@@ -112,6 +115,8 @@ export function AuthProvider({ children }) {
         register,
         studentLogin,
         studentRegister,
+        userLogin,
+        userRegister,
         logout
       }}
     >

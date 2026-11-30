@@ -104,8 +104,8 @@ export default function UnifiedAdminPanel() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (user?.role === 'student') {
-      navigate('/student/dashboard', { replace: true });
+    if (user?.role === 'student' || user?.role === 'user') {
+      navigate('/user/dashboard', { replace: true });
     }
   }, [user, navigate]);
   const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'attendance', 'mark-attendance', 'records'

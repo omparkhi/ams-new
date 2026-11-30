@@ -198,6 +198,31 @@ class ApiService {
     return this.request(`/payroll/payslip?${query}`, { method: 'GET' });
   }
 
+  // User / Member Portal Endpoints
+  userSignup(data) {
+    return this.request('/user/signup', { method: 'POST', body: data });
+  }
+
+  userLogin(credentials) {
+    return this.request('/user/login', { method: 'POST', body: credentials });
+  }
+
+  getUserDashboard() {
+    return this.request('/user/dashboard', { method: 'GET' });
+  }
+
+  async downloadUserAttendance() {
+    const blob = await this.request('/user/export-attendance', { method: 'GET', isBlob: true });
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = 'Attendance_Statement.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(downloadUrl);
+  }
+
   // Student Portal Endpoints
   studentSignup(data) {
     return this.request('/student/signup', { method: 'POST', body: data });
