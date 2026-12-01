@@ -4,6 +4,9 @@ import { useAuth } from '../../context/AuthContext';
 import { Lottie } from 'lottie-react';
 import loaderAnimation from '../../assets/Loader.json';
 import OnboardingModal from './OnboardingModal';
+import MemberAuthCard from '../../components/MemberAuthCard';
+import EmailOtpVerification from '../../components/EmailOtpVerification';
+import api from '../../services/api';
 import './Signup.css';
 
 export default function Signup() {
@@ -12,9 +15,25 @@ export default function Signup() {
   const { user, register } = useAuth();
 
   const isOnboardRoute = location.pathname === '/signup/onboard';
+  const searchParams = new URLSearchParams(location.search);
+  const queryMode = searchParams.get('mode');
+  const queryKiosk = searchParams.get('kiosk') || '';
+
+  const [signupMode, setSignupMode] = useState(() => (
+    queryMode === 'member' || queryKiosk ? 'member' : 'organization'
+  ));
+  const [orgStep, setOrgStep] = useState('form'); // 'form' | 'otp'
+  const [orgOtpCooldown, setOrgOtpCooldown] = useState(45);
+  const [memberStep, setMemberStep] = useState('form');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (queryKiosk || queryMode === 'member') {
+      setSignupMode('member');
+    }
+  }, [queryMode, queryKiosk]);
 
   // Registered Organization data (restores from localStorage if page refreshed on /signup/onboard)
   const [registeredOrg, setRegisteredOrg] = useState(() => {
@@ -43,11 +62,13 @@ export default function Signup() {
     if (!isOnboardRoute) {
       const savedOrg = localStorage.getItem('ams_onboarding_org');
       const token = localStorage.getItem('ams_token');
-      if (savedOrg && token) {
+      if ((savedOrg && token) || (user && user.is_first_login)) {
         navigate('/signup/onboard', { replace: true });
       }
+    } else if (user && !user.is_first_login && !localStorage.getItem('ams_onboarding_org')) {
+      navigate('/app/dashboard', { replace: true });
     }
-  }, [isOnboardRoute, navigate]);
+  }, [isOnboardRoute, user, navigate]);
 
   // Restore org data from auth user if available
   useEffect(() => {
@@ -55,9 +76,11 @@ export default function Signup() {
       setRegisteredOrg((prev) => ({
         company_id: user.company_id || prev.company_id,
         company_name: user.company_name || prev.company_name,
+        branch_name: user.branch_name || prev.branch_name || '',
         username: user.username || prev.username,
-        slug: user.slug || user.details?.slug || prev.slug,
-        kiosk_pin: user.kiosk_pin || user.details?.kiosk_pin || prev.kiosk_pin
+        slug: user.slug || user.details?.Slug || user.details?.slug || prev.slug,
+        kiosk_pin: user.kiosk_pin || user.details?.['Kiosk PIN'] || user.details?.kiosk_pin || prev.kiosk_pin,
+        is_branch_onboarding: Boolean(user.is_first_login && user.parent_company_id) || Boolean(prev.is_branch_onboarding)
       }));
     }
   }, [user, isOnboardRoute]);
@@ -74,7 +97,7 @@ export default function Signup() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   // --------------------------------------------------------------------------
-  // Create Account & Navigate to /signup/onboard
+  // Step 1: Validate Org Form & Send Brevo OTP; Step 2: Register Workspace
   // --------------------------------------------------------------------------
   const handleRegisterSubmit = async (e) => {
     e.preventDefault();
@@ -104,11 +127,32 @@ export default function Signup() {
 
     setSubmitting(true);
     try {
+      const otpRes = await api.sendEmailOtp({
+        email: emailTrimmed,
+        purpose: 'org_signup',
+        name: accountData.username.trim(),
+        username: accountData.username.trim(),
+        company_name: accountData.company_name.trim()
+      });
+      setOrgOtpCooldown(otpRes?.resend_cooldown || 45);
+      setOrgStep('otp');
+    } catch (err) {
+      setError(err.message || 'Could not send verification code. Please check your email and try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOrgOtpVerified = async (otpVerificationToken) => {
+    setError('');
+    setSubmitting(true);
+    try {
       const registeredUser = await register({
         company_name: accountData.company_name.trim(),
         username: accountData.username.trim(),
-        email: emailTrimmed,
+        email: accountData.email.trim(),
         password: accountData.password,
+        otp_verification_token: otpVerificationToken,
         check_in_time: '09:00',
         check_out_time: '18:00',
         required_hours: '8.0',
@@ -127,7 +171,6 @@ export default function Signup() {
       localStorage.setItem('ams_onboarding_org', JSON.stringify(orgData));
       localStorage.setItem('ams_onboarding_step', '0');
 
-      // Navigate to /signup/onboard route
       navigate('/signup/onboard');
     } catch (err) {
       setError(err.message || 'Failed to create organization. Please try again.');
@@ -200,11 +243,38 @@ export default function Signup() {
           <main className="signup-card-container">
             {/* Card Header inside the White Box */}
             <div className="card-inner-header">
-              <h1 className="card-inner-title">Register</h1>
+              <h1 className="card-inner-title">
+                {signupMode === 'member'
+                  ? (memberStep === 'biometrics' ? 'Face Setup' : memberStep === 'otp' ? 'Verify Email' : 'Member Join')
+                  : (orgStep === 'otp' ? 'Verify Email' : 'Register')}
+              </h1>
               <div className="signup-signin-footer">
                 Already registered? <Link to="/login" className="signup-signin-link">Sign In</Link>
               </div>
             </div>
+
+            {memberStep === 'form' && orgStep === 'form' && (
+              <div className="signup-mode-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={signupMode === 'organization'}
+                  className={`signup-mode-tab ${signupMode === 'organization' ? 'active' : ''}`}
+                  onClick={() => { setSignupMode('organization'); setError(''); }}
+                >
+                  Organization
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={signupMode === 'member'}
+                  className={`signup-mode-tab ${signupMode === 'member' ? 'active' : ''}`}
+                  onClick={() => { setSignupMode('member'); setError(''); }}
+                >
+                  Employee / Student
+                </button>
+              </div>
+            )}
 
             {/* Error Notification */}
             {error && (
@@ -218,8 +288,28 @@ export default function Signup() {
               </div>
             )}
 
-            {/* Account Creation Form */}
-            <form onSubmit={handleRegisterSubmit} noValidate>
+            {signupMode === 'member' ? (
+              <MemberAuthCard
+                initialKioskLink={queryKiosk}
+                showSignInOption={false}
+                onStepChange={({ memberStep: st }) => setMemberStep(st)}
+                onError={setError}
+              />
+            ) : orgStep === 'otp' ? (
+              <EmailOtpVerification
+                email={accountData.email.trim()}
+                purpose="org_signup"
+                recipientName={accountData.username.trim()}
+                submitLabel="Verify Email & Continue →"
+                initialCooldown={orgOtpCooldown}
+                onVerified={handleOrgOtpVerified}
+                onEditEmail={() => { setOrgStep('form'); setError(''); }}
+                onError={setError}
+                variant="glass"
+              />
+            ) : (
+              /* Account Creation Form */
+              <form onSubmit={handleRegisterSubmit} noValidate>
               <div className="signup-form-group">
                 <label className="signup-form-label" htmlFor="company_name">
                   Organization / Company Name <span className="required-star">*</span>
@@ -373,8 +463,8 @@ export default function Signup() {
                         </svg>
                       ) : (
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8z"></path>
-                          <circle cx="12" cy="13" r="3"></circle>
+                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                          <circle cx="12" cy="12" r="3"></circle>
                         </svg>
                       )}
                     </button>
@@ -399,6 +489,7 @@ export default function Signup() {
                 )}
               </button>
             </form>
+            )}
           </main>
         ) : (
           <OnboardingModal

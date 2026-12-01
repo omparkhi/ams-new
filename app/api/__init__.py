@@ -8,4 +8,6 @@ from . import kiosk
 from . import attendance
 from . import company
 from . import payroll
+from . import branches
+from . import member
 

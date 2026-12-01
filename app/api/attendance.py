@@ -26,7 +26,10 @@ from . import api_bp
 def get_today_attendance(current_user):
     """
     Returns today's live roster and aggregate stats for the company dashboard.
+    Supports multi-branch roll-up or branch filtering for Master Admins.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     now = get_ist_now()
     today = now.strftime('%d/%m/%Y')
@@ -37,19 +40,51 @@ def get_today_attendance(current_user):
 
     try:
         cursor = conn.cursor()
-        cursor.execute('SELECT "User Name" FROM Users WHERE "Company ID" = ? ORDER BY "User Name" ASC', (company_id,))
-        names = [row['User Name'] for row in cursor.fetchall()]
+        
+        # Check master admin role
+        cursor.execute('SELECT "Role", "Account Type", "Company Name" FROM Companies WHERE "Company ID" = ?', (company_id,))
+        caller_comp = cursor.fetchone()
+        is_master = caller_comp and (caller_comp['Role'] == 'master_admin' or caller_comp['Account Type'] == 'multi_branch')
+
+        branch_id = request.args.get('branch_id')
+        target_ids = [company_id]
+        branch_map = {company_id: caller_comp['Company Name'] if caller_comp else 'Headquarters'}
+
+        if is_master:
+            cursor.execute('SELECT "Company ID", "Branch Name", "Company Name" FROM Companies WHERE "Parent Company ID" = ?', (company_id,))
+            child_branches = cursor.fetchall()
+            for b in child_branches:
+                b_cid = b['Company ID']
+                b_name = b['Branch Name'] or b['Company Name'] or f"Branch #{b_cid}"
+                branch_map[b_cid] = b_name
+
+            if branch_id and branch_id != 'all':
+                if branch_id in branch_map:
+                    target_ids = [branch_id]
+            else:
+                target_ids = [company_id] + [b['Company ID'] for b in child_branches]
+
+        placeholders = ', '.join(['?'] * len(target_ids))
+        cursor.execute(f'SELECT "User Name", "Company ID" FROM Users WHERE "Company ID" IN ({placeholders}) ORDER BY "User Name" ASC', tuple(target_ids))
+        users_list = cursor.fetchall()
     finally:
         conn.close()
 
-    attendance = read_attendance_from_db(company_id)
+    # Collect attendance records across target companies
+    all_attendance_by_company = {}
+    for cid in target_ids:
+        all_attendance_by_company[cid] = read_attendance_from_db(cid)
+
     roster = []
     present_count = 0
     absent_count = 0
     completed_count = 0
 
-    for name in names:
-        today_records = [r for r in attendance if r[0] == name and r[1] == today]
+    for u in users_list:
+        name = u['User Name']
+        cid = u['Company ID']
+        comp_attendance = all_attendance_by_company.get(cid, [])
+        today_records = [r for r in comp_attendance if r[0] == name and r[1] == today]
         checkin, checkout, status, hours, day_status = '', '', 'Absent', '0', 'Absent'
         allow_checkout = False
 
@@ -69,8 +104,8 @@ def get_today_attendance(current_user):
         else:
             absent_count += 1
 
-        snapshot_name = f"{company_id}_{name}_{today.replace('/', '-')}.jpg"
-        profile_name = f"{company_id}_{name}_profile.jpg"
+        snapshot_name = f"{cid}_{name}_{today.replace('/', '-')}.jpg"
+        profile_name = f"{cid}_{name}_profile.jpg"
 
         has_today_snapshot = os.path.exists(os.path.join(TEMP_CHECKIN_IMAGES_DIR, snapshot_name))
         has_profile = os.path.exists(os.path.join(TEMP_CHECKIN_IMAGES_DIR, profile_name))
@@ -94,6 +129,8 @@ def get_today_attendance(current_user):
 
         roster.append({
             'name': name,
+            'company_id': cid,
+            'branch_name': branch_map.get(cid, 'Headquarters'),
             'checkin': checkin,
             'checkout': checkout,
             'status': status,
@@ -112,7 +149,7 @@ def get_today_attendance(current_user):
         'date': today,
         'company_id': company_id,
         'summary': {
-            'total_enrolled': len(names),
+            'total_enrolled': len(users_list),
             'present_today': present_count,
             'absent_today': absent_count,
             'completed_today': completed_count
@@ -127,6 +164,8 @@ def force_checkout(current_user):
     """
     Administrative force check-out for a student who left without scanning out.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     data = request.get_json(silent=True) or {}
     name = (data.get('name') or data.get('student_name') or '').strip()
@@ -172,6 +211,8 @@ def force_checkin(current_user):
     """
     Administrative check-in for a student directly from the dashboard.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     data = request.get_json(silent=True) or {}
     name = (data.get('name') or data.get('student_name') or '').strip()
@@ -207,6 +248,8 @@ def get_attendance_history(current_user):
     """
     Returns historical attendance records with optional filtering by student name or date.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     filter_name = request.args.get('name', '').strip()
     filter_date = request.args.get('date', '').strip()
@@ -262,6 +305,8 @@ def export_attendance_excel(current_user):
     - Red for Half Day
     - Yellow for Absent
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     company_name = current_user.get('company_name', company_id)
 

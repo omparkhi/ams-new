@@ -137,8 +137,8 @@ def kiosk_scan(current_user):
         matched_name = None
         best_similarity = 0.0
 
-        # Direct student selection override (if admin explicitly picked a student)
-        if student_override and student_override in known_faces:
+        # Direct student selection override (if admin explicitly picked a student - never allowed for member self-scan)
+        if student_override and current_user.get('role') not in ('member', 'kiosk') and student_override in known_faces:
             matched_name = student_override
             logger.info(f"Direct attendance marking selected for: {matched_name}")
 
@@ -155,6 +155,15 @@ def kiosk_scan(current_user):
                 'name': 'Unknown',
                 'message': 'Face not recognized. If you are new, please enroll first using the "New Member Register" tab above, or look directly at the camera with clear lighting.'
             }), 200
+
+        # If a logged-in member is marking attendance from their personal portal, verify it's their own face
+        if current_user.get('role') == 'member':
+            logged_member = (current_user.get('user_name') or current_user.get('username') or '').strip()
+            if matched_name.lower() != logged_member.lower():
+                return jsonify({
+                    'status': 'identity_mismatch',
+                    'error': f'Identity mismatch: Face matched "{matched_name}", but you are logged in as "{logged_member}". Proxy attendance is not permitted.'
+                }), 403
 
         # 4. Process Attendance Check-In / Check-Out
         now = get_ist_now()
@@ -270,7 +279,7 @@ def kiosk_scan(current_user):
 @api_bp.route('/kiosk/org/<slug>', methods=['GET'])
 def get_kiosk_org_info(slug):
     """
-    Public endpoint to fetch basic organization info for the kiosk portal.
+    Public endpoint to fetch basic organization info for the kiosk member portal.
     """
     clean_slug = slug.strip().lower()
     conn = get_db_connection()
@@ -280,7 +289,7 @@ def get_kiosk_org_info(slug):
     try:
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT "Company ID", "Company Name", "Slug", "Check In Time", "Check Out Time", "Required Hours" '
+            'SELECT "Company ID", "Company Name", "Branch Name", "Slug", "Check In Time", "Check Out Time", "Required Hours" '
             'FROM Companies WHERE LOWER("Slug") = LOWER(?) OR LOWER("Company ID") = LOWER(?) LIMIT 1',
             (clean_slug, clean_slug)
         )
@@ -292,61 +301,11 @@ def get_kiosk_org_info(slug):
             'success': True,
             'company_id': row['Company ID'],
             'company_name': row['Company Name'],
+            'branch_name': row['Branch Name'] or '',
             'slug': row['Slug'] or clean_slug,
             'check_in_time': format_time_ist(row['Check In Time'] or '09:00:00', include_seconds=False),
             'check_out_time': format_time_ist(row['Check Out Time'] or '18:00:00', include_seconds=False),
-            'required_hours': row['Required Hours'] or '8.0',
-            'requires_pin': True
-        }), 200
-    finally:
-        conn.close()
-
-
-@api_bp.route('/kiosk/verify-pin', methods=['POST'])
-def verify_kiosk_pin():
-    """
-    Verifies the 6-digit Kiosk PIN for an organization and returns a scoped kiosk token.
-    """
-    data = request.get_json(silent=True) or {}
-    slug = (data.get('slug') or '').strip().lower()
-    pin = (data.get('pin') or '').strip()
-
-    if not slug or not pin:
-        return jsonify({'error': 'Organization slug and PIN are required.'}), 400
-
-    conn = get_db_connection()
-    if not conn:
-        return jsonify({'error': 'Database unavailable.'}), 500
-
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            'SELECT "Company ID", "Company Name", "Slug", "Kiosk PIN" '
-            'FROM Companies WHERE LOWER("Slug") = LOWER(?) OR LOWER("Company ID") = LOWER(?) LIMIT 1',
-            (slug, slug)
-        )
-        row = cursor.fetchone()
-        if not row:
-            return jsonify({'error': f'Organization "{slug}" not found.'}), 404
-
-        stored_pin = (row['Kiosk PIN'] or '').strip()
-        if not stored_pin or stored_pin != pin:
-            return jsonify({'error': 'Incorrect Kiosk PIN. Please ask your administrator for the access code.'}), 401
-
-        # Generate scoped token with role: 'kiosk' valid for 30 days
-        kiosk_token = generate_token({
-            'company_id': row['Company ID'],
-            'company_name': row['Company Name'],
-            'slug': row['Slug'] or slug,
-            'role': 'kiosk'
-        }, expires_in_days=30)
-
-        return jsonify({
-            'success': True,
-            'token': kiosk_token,
-            'company_id': row['Company ID'],
-            'company_name': row['Company Name'],
-            'slug': row['Slug'] or slug
+            'required_hours': row['Required Hours'] or '8.0'
         }), 200
     finally:
         conn.close()
@@ -358,6 +317,8 @@ def get_kiosk_settings(current_user):
     """
     Returns Kiosk URL slug and active PIN for the authenticated company admin.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     conn = get_db_connection()
     if not conn:
@@ -390,6 +351,8 @@ def update_kiosk_settings(current_user):
     """
     Update slug or regenerate/set Kiosk PIN for company admin.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     data = request.get_json(silent=True) or {}
     new_pin = data.get('kiosk_pin', '').strip()

@@ -52,6 +52,8 @@ def update_company_settings(current_user):
     """
     Updates shift timings, mandatory hours, geofencing, office IP, and company metadata.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     data = request.get_json(silent=True) or {}
 
@@ -169,6 +171,26 @@ def update_company_settings(current_user):
     if ip_verification_enabled is not None:
         val = 1 if ip_verification_enabled in [True, 1, '1', 'true', 'True'] else 0
         updates.append('"IP Verification Enabled" = ?')
+        params.append(val)
+
+    # Handle Account Type, Role, and Organization Type
+    account_type = data.get('account_type', '').strip().lower()
+    role = data.get('role', '').strip().lower()
+    organization_type = data.get('organization_type', '').strip().lower()
+
+    if account_type:
+        updates.append('"Account Type" = ?')
+        params.append(account_type)
+    if role:
+        updates.append('"Role" = ?')
+        params.append(role)
+    if organization_type:
+        updates.append('"Organization Type" = ?')
+        params.append(organization_type)
+
+    if 'is_first_login' in data and data.get('is_first_login') is not None:
+        val = 1 if data.get('is_first_login') in [True, 1, '1', 'true', 'True'] else 0
+        updates.append('"Is First Login" = ?')
         params.append(val)
 
     if not updates:

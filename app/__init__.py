@@ -1,6 +1,10 @@
 import os
+from dotenv import load_dotenv
 from flask import Flask, request, jsonify
 from flask_cors import CORS
+
+load_dotenv(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '.env')))
+
 from app.api import api_bp
 from app.utils.db_utils import init_db_schema
 

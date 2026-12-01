@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import {
   DashboardHouseIcon,
+  MultiBranchHubIcon,
   AttendanceBadgeIcon,
   ScanViewfinderIcon,
   StudentAvatarIcon,
@@ -10,7 +11,8 @@ import {
   ShiftSettingsIcon
 } from '../../components/CustomNavIcons';
 import '../../styles/ams-modern.css';
-import AMS from "../../assets/ams2.png";
+import SidebarBrandHeader from '../../components/SidebarBrandHeader';
+import SidebarProfileMenu from '../../components/SidebarProfileMenu';
 import { formatTimeIST, formatShiftTime, getLiveTimeIST } from '../../utils/timeUtils';
 
 const resolveImageUrl = (url) => {
@@ -100,9 +102,126 @@ function CustomPayrollSelect({ value, options, onChange, minWidth = '130px' }) {
 
 export default function UnifiedAdminPanel() {
   const { user, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'attendance', 'mark-attendance', 'records'
+
+  // Master Admin check (only organization root accounts have master admin privileges)
+  const isMasterAdmin = (user?.role === 'master_admin' || user?.account_type === 'multi_branch' || user?.details?.Role === 'master_admin' || user?.details?.['Account Type'] === 'multi_branch') &&
+    !user?.parent_company_id && !user?.details?.['Parent Company ID'];
+
+  const [activeTab, setActiveTab] = useState(() => {
+    return isMasterAdmin ? 'branches' : 'overview';
+  });
+
+  useEffect(() => {
+    if (isMasterAdmin && activeTab === 'overview') {
+      setActiveTab('branches');
+    }
+  }, [isMasterAdmin]);
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Multi-Branch State
+  const [branches, setBranches] = useState([]);
+  const [hqData, setHqData] = useState(null);
+  const [showAddBranchForm, setShowAddBranchForm] = useState(false);
+  const [creatingBranch, setCreatingBranch] = useState(false);
+  const [branchFormError, setBranchFormError] = useState('');
+  const [branchShareData, setBranchShareData] = useState(null);
+  const [copiedShareText, setCopiedShareText] = useState(false);
+  const [selectedBranchFilter, setSelectedBranchFilter] = useState('all');
+  const [showBranchPassword, setShowBranchPassword] = useState(false);
+  const resetBranchFormState = () => {
+    setShowBranchPassword(false);
+    setBranchForm({
+      branch_name: '',
+      username: '',
+      password: ''
+    });
+  };
+  const [branchForm, setBranchForm] = useState({
+    branch_name: '',
+    username: '',
+    password: ''
+  });
+
+  const loadBranches = async () => {
+    try {
+      const res = await api.getBranches();
+      if (res?.branches) {
+        setBranches(res.branches);
+      }
+      if (res?.hq) {
+        setHqData(res.hq);
+      }
+    } catch (e) {
+      console.warn("Could not load branches:", e);
+    }
+  };
+
+  const handleCreateBranch = async (e) => {
+    e.preventDefault();
+    setBranchFormError('');
+    if (!branchForm.branch_name.trim()) {
+      setBranchFormError('Branch or location name is required.');
+      return;
+    }
+    if (!branchForm.username.trim()) {
+      setBranchFormError('Manager login username is required.');
+      return;
+    }
+    if (!branchForm.password.trim() || branchForm.password.trim().length < 6) {
+      setBranchFormError('Access password must be at least 6 characters long.');
+      return;
+    }
+    setCreatingBranch(true);
+    try {
+      const res = await api.createBranch(branchForm);
+      if (res?.branch) {
+        setBranchShareData(res.branch);
+        await loadBranches();
+      }
+    } catch (err) {
+      setBranchFormError(err.message || 'Failed to create branch.');
+    } finally {
+      setCreatingBranch(false);
+    }
+  };
+
+  const handleDeleteBranch = async (branchId, branchName) => {
+    if (!window.confirm(`Are you sure you want to remove branch "${branchName}"? All its login and kiosk access will be disabled.`)) {
+      return;
+    }
+    try {
+      await api.deleteBranch(branchId);
+      await loadBranches();
+    } catch (err) {
+      alert(err.message || 'Failed to remove branch.');
+    }
+  };
+
+  const handleCopyBranchCredentials = (bData) => {
+    const credText = `🏢 Attendify Branch Access Credentials\nLocation: ${bData.branch_name}\nPortal Login: ${window.location.origin}/login\nUsername: ${bData.username}\nDefault Password: ${bData.temporary_password || branchForm.password}\nFirst Login Note: Branch manager will add and verify their email via OTP.\nDirect Face Kiosk: ${window.location.origin}/app/kiosk?company=${encodeURIComponent(bData.company_name)}`;
+    navigator.clipboard.writeText(credText);
+    setCopiedShareText(true);
+    setTimeout(() => setCopiedShareText(false), 3000);
+  };
+
+  const handleBranchFilterChange = async (bId) => {
+    setSelectedBranchFilter(bId);
+    try {
+      setLoading(true);
+      const [todayRes, studentsRes] = await Promise.all([
+        api.getTodayAttendance(bId),
+        api.getStudents(bId)
+      ]);
+      if (todayRes) setTodayData(todayRes);
+      if (studentsRes) setStudents(studentsRes.students || []);
+    } catch (err) {
+      console.error("Error filtering by branch:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // Data states
   const [todayData, setTodayData] = useState(null);
@@ -232,7 +351,10 @@ export default function UnifiedAdminPanel() {
 
   useEffect(() => {
     loadDashboardData();
-  }, []);
+    if (isMasterAdmin) {
+      loadBranches();
+    }
+  }, [isMasterAdmin]);
 
   // Handle Webcam for Mark Attendance Tab
   useEffect(() => {
@@ -799,65 +921,33 @@ export default function UnifiedAdminPanel() {
           LEFT SIDEBAR (RIVERO STYLE)
           ========================================================================== */}
       <aside className={`modern-sidebar ${mobileMenuOpen ? 'open' : ''} ${sidebarCollapsed ? 'collapsed' : ''}`}>
-        <div className="sidebar-brand-row">
-          <a
-            href="#/app"
-            className="sidebar-brand-link"
-            onClick={() => setMobileMenuOpen(false)}
-            title="Attendify Dashboard"
-          >
-            <img
-              src={AMS}
-              alt="Attendify"
-              className="sidebar-brand-logo"
-              style={{ maxHeight: '30px', width: 'auto', objectFit: 'contain' }}
-            />
-          </a>
-
-          {/* Desktop collapse toggle button on right */}
-          <button
-            className="sidebar-collapse-btn"
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            <svg
-              className="collapse-chevron"
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-          </button>
-
-          {/* Mobile close button */}
-          <button
-            className="sidebar-close-btn"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-label="Close menu"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
-        </div>
+        <SidebarBrandHeader
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          href="#/app"
+        />
 
         <nav className="sidebar-nav">
-          <button
-            className={`nav-item ${activeTab === 'overview' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('overview'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
-            title="Dashboard"
-          >
-            <DashboardHouseIcon size={20} />
-            <span className="nav-label">Dashboard</span>
-          </button>
+          {isMasterAdmin ? (
+            <button
+              className={`nav-item ${activeTab === 'branches' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('branches'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
+              title="Multi-Branch Hub"
+            >
+              <MultiBranchHubIcon size={20} />
+              <span className="nav-label">Multi-Branch Hub</span>
+            </button>
+          ) : (
+            <button
+              className={`nav-item ${activeTab === 'overview' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('overview'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
+              title="Dashboard"
+            >
+              <DashboardHouseIcon size={20} />
+              <span className="nav-label">Dashboard</span>
+            </button>
+          )}
 
           <button
             className={`nav-item ${activeTab === 'attendance' ? 'active' : ''}`}
@@ -868,14 +958,16 @@ export default function UnifiedAdminPanel() {
             <span className="nav-label">Attendance</span>
           </button>
 
-          <button
-            className={`nav-item ${activeTab === 'mark-attendance' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('mark-attendance'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
-            title="Mark Attendance"
-          >
-            <ScanViewfinderIcon size={20} />
-            <span className="nav-label">Mark Attendance</span>
-          </button>
+          {!isMasterAdmin && (
+            <button
+              className={`nav-item ${activeTab === 'mark-attendance' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('mark-attendance'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
+              title="Mark Attendance"
+            >
+              <ScanViewfinderIcon size={20} />
+              <span className="nav-label">Mark Attendance</span>
+            </button>
+          )}
 
           <button
             className={`nav-item ${activeTab === 'records' ? 'active' : ''}`}
@@ -895,35 +987,24 @@ export default function UnifiedAdminPanel() {
             <span className="nav-label">Payroll</span>
           </button>
 
-          <button
-            className="nav-item"
-            onClick={() => { setShowSettingsModal(true); setMobileMenuOpen(false); }}
-            title="Shift Settings"
-          >
-            <ShiftSettingsIcon size={20} />
-            <span className="nav-label">Shift Settings</span>
-          </button>
+          {!isMasterAdmin && (
+            <button
+              className="nav-item"
+              onClick={() => { setShowSettingsModal(true); setMobileMenuOpen(false); }}
+              title="Shift Settings"
+            >
+              <ShiftSettingsIcon size={20} />
+              <span className="nav-label">Shift Settings</span>
+            </button>
+          )}
         </nav>
 
         <div className="sidebar-footer">
-          <div className="tenant-badge" title={user?.company_name || 'TARS Tech'}>
-            <div className="tenant-avatar">
-              {(user?.company_name || 'T')[0].toUpperCase()}
-            </div>
-            <div className="tenant-info">
-              <div className="name">{user?.company_name || 'TARS Tech'}</div>
-              <div className="role">Company Admin</div>
-            </div>
-          </div>
-
-          <button onClick={() => { logout(); setMobileMenuOpen(false); }} className="nav-item" style={{ color: '#EF4444' }} title="Logout">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-              <polyline points="16 17 21 12 16 7" />
-              <line x1="21" y1="12" x2="9" y2="12" />
-            </svg>
-            <span className="nav-label">Logout</span>
-          </button>
+          <SidebarProfileMenu
+            name={user?.branch_name ? user.branch_name : (user?.company_name || user?.username || 'Attendify')}
+            email={user?.email || user?.details?.Email || user?.username || ''}
+            onLogout={() => { logout(); setMobileMenuOpen(false); }}
+          />
         </div>
       </aside>
 
@@ -946,6 +1027,7 @@ export default function UnifiedAdminPanel() {
               </svg>
             </button>
             <h1 className="topbar-title">
+              {activeTab === 'branches' && 'Multi-Branch & Campus Network'}
               {activeTab === 'overview' && 'Dashboard'}
               {activeTab === 'attendance' && 'Live Attendance Roster'}
               {activeTab === 'mark-attendance' && 'Face Recognition Kiosk'}
@@ -985,6 +1067,402 @@ export default function UnifiedAdminPanel() {
 
         {/* CONTENT BODY */}
         <div className={`modern-content-body ${activeTab === 'payroll' ? 'payroll-page-body' : ''}`}>
+
+          {/* ==========================================================================
+              TAB 0: MULTI-BRANCH & CAMPUS NETWORK (MASTER ADMIN HUB)
+              ========================================================================== */}
+          {activeTab === 'branches' && (
+            <div className="mb-hub-container">
+              {/* HUB HEADER & ACTION */}
+              <div className="mb-hub-header">
+                <div className="mb-hub-header-left">
+                  <h2>Multi-Branch & Campus Network</h2>
+                  <p>Centralized monitoring for regional offices, satellite branches, and college internship partner centers.</p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    className="mb-btn-primary"
+                    onClick={() => {
+                      setShowAddBranchForm(!showAddBranchForm);
+                      setBranchShareData(null);
+                      setBranchFormError('');
+                      if (!showAddBranchForm) {
+                        resetBranchFormState();
+                      }
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    <span>{showAddBranchForm ? 'Close Form' : 'Add New Branch / Location'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* KPI STATS CARDS (Clean Payroll Style) */}
+              <div className="payroll-kpi-grid">
+                <div className="payroll-kpi-card">
+                  <div className="payroll-kpi-info">
+                    <span className="payroll-kpi-label">Active Locations</span>
+                    <span className="payroll-kpi-val">{branches.length + 1} Active</span>
+                  </div>
+                </div>
+
+                <div className="payroll-kpi-card">
+                  <div className="payroll-kpi-info">
+                    <span className="payroll-kpi-label">Network Headcount</span>
+                    <span className="payroll-kpi-val">
+                      {(hqData?.total_headcount || 0) + branches.reduce((acc, b) => acc + (b.total_headcount || 0), 0)} Enrolled
+                    </span>
+                  </div>
+                </div>
+
+                <div className="payroll-kpi-card">
+                  <div className="payroll-kpi-info">
+                    <span className="payroll-kpi-label">Today's Punches</span>
+                    <span className="payroll-kpi-val">
+                      {(hqData?.today_punches || 0) + branches.reduce((acc, b) => acc + (b.today_punches || 0), 0)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="payroll-kpi-card">
+                  <div className="payroll-kpi-info">
+                    <span className="payroll-kpi-label">Network Attendance</span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <span className="payroll-kpi-val">
+                        {(() => {
+                          const totalHead = (hqData?.total_headcount || 0) + branches.reduce((acc, b) => acc + (b.total_headcount || 0), 0);
+                          const totalPunch = (hqData?.today_punches || 0) + branches.reduce((acc, b) => acc + (b.today_punches || 0), 0);
+                          if (!totalHead) return '0%';
+                          return `${Math.min(100, Math.round((totalPunch / totalHead) * 100))}%`;
+                        })()}
+                      </span>
+                      <span className="payroll-status-badge calculated">Live Sync</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* IN-PAGE ADD BRANCH / SHARE CREDENTIALS SECTION */}
+              {showAddBranchForm && (
+                <div>
+                  {branchShareData ? (
+                    <div className="mb-share-card">
+                      <div className="mb-share-badge">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                        <span>Branch Ready to Deploy</span>
+                      </div>
+                      <h3 style={{ margin: '0 0 6px 0', fontSize: '1.2rem', color: '#0F172A', fontWeight: 700 }}>
+                        {branchShareData.branch_name} is Created!
+                      </h3>
+                      <p style={{ margin: 0, fontSize: '0.88rem', color: '#475569' }}>
+                        Share these credentials with the branch manager. They can immediately log in to manage their local attendance, or open their dedicated face kiosk.
+                      </p>
+
+                      <div className="mb-share-grid">
+                        <div>
+                          <div className="mb-share-item-label">Branch Name</div>
+                          <div className="mb-share-item-val">{branchShareData.branch_name}</div>
+                        </div>
+                        <div>
+                          <div className="mb-share-item-label">Username</div>
+                          <div className="mb-share-item-val">{branchShareData.username}</div>
+                        </div>
+                        <div>
+                          <div className="mb-share-item-label">Access Password</div>
+                          <div className="mb-share-item-val">{branchShareData.temporary_password || branchForm.password}</div>
+                        </div>
+                        <div>
+                          <div className="mb-share-item-label">Email Setup</div>
+                          <div className="mb-share-item-val" style={{ fontSize: '0.84rem', color: '#D97706' }}>Verified by Manager on 1st Login</div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', marginTop: '16px' }}>
+                        <button
+                          type="button"
+                          className="mb-btn-whatsapp"
+                          onClick={() => handleCopyBranchCredentials(branchShareData)}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2M12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 14.99 3.8 13.47 3.8 11.91C3.81 7.37 7.5 3.67 12.05 3.67Z" />
+                          </svg>
+                          <span>{copiedShareText ? 'Copied to Clipboard!' : 'Copy WhatsApp / Email Access Details'}</span>
+                        </button>
+
+                        <a
+                          href={branchShareData.slug ? `/kiosk/${branchShareData.slug}` : `/kiosk/${encodeURIComponent(branchShareData.company_name || '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mb-btn-outline"
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                            <polyline points="15 3 21 3 21 9" />
+                            <line x1="10" y1="14" x2="21" y2="3" />
+                          </svg>
+                          <span>Open Member Portal Link</span>
+                        </a>
+
+                        <button
+                          type="button"
+                          className="mb-btn-outline"
+                          style={{ marginLeft: 'auto' }}
+                          onClick={() => {
+                            setBranchShareData(null);
+                            resetBranchFormState();
+                          }}
+                        >
+                          + Add Another Branch
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mb-form-card">
+                      <div className="mb-form-header">
+                        <h3>Register New Branch / Campus Partner</h3>
+                        <p>Creates isolated attendance records and immediate manager credentials in seconds.</p>
+                      </div>
+
+                      {branchFormError && (
+                        <div style={{ background: '#FEE2E2', color: '#B91C1C', padding: '10px 14px', borderRadius: '8px', fontSize: '0.86rem', marginBottom: '16px' }}>
+                          {branchFormError}
+                        </div>
+                      )}
+
+                      <form onSubmit={handleCreateBranch}>
+                        <div className="mb-form-grid">
+                          <div className="mb-input-group">
+                            <label>Branch or Campus Name *</label>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g. Pune Hub, Infosys Center, North Campus"
+                              value={branchForm.branch_name}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setBranchForm(prev => {
+                                  const autoUser = val.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 15);
+                                  return {
+                                    ...prev,
+                                    branch_name: val,
+                                    username: prev.username || autoUser
+                                  };
+                                });
+                              }}
+                            />
+                          </div>
+
+                          <div className="mb-input-group">
+                            <label>Manager Login Username *</label>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g. pune_hub_admin"
+                              value={branchForm.username}
+                              onChange={(e) => setBranchForm({ ...branchForm, username: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })}
+                            />
+                          </div>
+
+                          <div className="mb-input-group">
+                            <label>Access Password *</label>
+                            <div style={{ position: 'relative' }}>
+                              <input
+                                type={showBranchPassword ? 'text' : 'password'}
+                                autoComplete="new-password"
+                                required
+                                minLength={6}
+                                placeholder="Enter password (min. 6 characters)"
+                                value={branchForm.password}
+                                onChange={(e) => setBranchForm({ ...branchForm, password: e.target.value })}
+                                style={{ paddingRight: '38px' }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowBranchPassword((prev) => !prev)}
+                                tabIndex="-1"
+                                title={showBranchPassword ? 'Hide password' : 'Show password'}
+                                aria-label={showBranchPassword ? 'Hide password' : 'Show password'}
+                                style={{
+                                  position: 'absolute',
+                                  right: '10px',
+                                  top: '50%',
+                                  transform: 'translateY(-50%)',
+                                  background: 'transparent',
+                                  border: 'none',
+                                  color: '#64748B',
+                                  cursor: 'pointer',
+                                  padding: '4px',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center'
+                                }}
+                              >
+                                {showBranchPassword ? (
+                                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                                    <line x1="1" y1="1" x2="23" y2="23" />
+                                  </svg>
+                                ) : (
+                                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                    <circle cx="12" cy="12" r="3" />
+                                  </svg>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mb-form-actions">
+                          <button
+                            type="button"
+                            className="mb-btn-outline"
+                            onClick={() => setShowAddBranchForm(false)}
+                            disabled={creatingBranch}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            className="mb-btn-primary"
+                            disabled={creatingBranch}
+                          >
+                            {creatingBranch ? 'Creating Branch...' : 'Create Branch & Generate Access →'}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* REGISTERED BRANCHES GRID */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                  <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0F172A', margin: 0 }}>
+                    Active Network Hubs ({branches.length + 1})
+                  </h3>
+                  <span style={{ fontSize: '0.82rem', color: '#64748B' }}>
+                    Live roll-up sync enabled
+                  </span>
+                </div>
+
+                <div className="mb-branches-grid">
+                  {/* HQ CARD */}
+                  <div className="mb-branch-card is-hq">
+                    <span className="mb-hq-pill">Headquarters</span>
+                    <div className="mb-card-top">
+                      <div className="mb-card-avatar" style={{ background: '#F5F3FF', color: '#6857DF' }}>
+                        HQ
+                      </div>
+                      <div>
+                        <h4 className="mb-branch-title">{hqData?.company_name || user?.company_name || 'Main HQ'}</h4>
+                        <p className="mb-branch-subtitle">{user?.email || 'Master Organization Account'}</p>
+                      </div>
+                    </div>
+
+                    <div className="mb-metrics-box">
+                      <div>
+                        <div className="mb-metric-num">{hqData?.total_headcount || 0}</div>
+                        <div className="mb-metric-lbl">Headcount</div>
+                      </div>
+                      <div>
+                        <div className="mb-metric-num">{hqData?.today_punches || 0}</div>
+                        <div className="mb-metric-lbl">Punches</div>
+                      </div>
+                      <div>
+                        <div className="mb-metric-num">{hqData?.attendance_rate || 0}%</div>
+                        <div className="mb-metric-lbl">Attendance</div>
+                      </div>
+                    </div>
+
+                    <div className="mb-card-footer">
+                      <a
+                        href={kioskInfo.slug ? `/kiosk/${kioskInfo.slug}` : (hqData?.slug ? `/kiosk/${hqData.slug}` : '#')}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mb-kiosk-btn"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                        </svg>
+                        <span>HQ Portal Link</span>
+                      </a>
+                      <span style={{ fontSize: '0.78rem', color: '#64748B', fontWeight: 500 }}>Master HQ</span>
+                    </div>
+                  </div>
+
+                  {/* CHILD BRANCH CARDS */}
+                  {branches.map((b) => (
+                    <div key={b.id} className="mb-branch-card">
+                      <div className="mb-card-top">
+                        <div className="mb-card-avatar">
+                          {(b.branch_name || b.company_name || 'B').charAt(0).toUpperCase()}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <h4 className="mb-branch-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {b.branch_name || b.company_name}
+                          </h4>
+                          <p className="mb-branch-subtitle" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {b.username} • {b.email ? (b.email_verified ? b.email : `${b.email} (Unverified)`) : 'Pending Manager Email'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mb-metrics-box">
+                        <div>
+                          <div className="mb-metric-num">{b.total_headcount || 0}</div>
+                          <div className="mb-metric-lbl">Headcount</div>
+                        </div>
+                        <div>
+                          <div className="mb-metric-num">{b.today_punches || 0}</div>
+                          <div className="mb-metric-lbl">Punches</div>
+                        </div>
+                        <div>
+                          <div className="mb-metric-num">{b.attendance_rate || 0}%</div>
+                          <div className="mb-metric-lbl">Attendance</div>
+                        </div>
+                      </div>
+
+                      <div className="mb-card-footer">
+                        <a
+                          href={b.slug ? `/kiosk/${b.slug}` : '#'}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mb-kiosk-btn"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                          </svg>
+                          <span>Branch Portal Link</span>
+                        </a>
+
+                        <button
+                          type="button"
+                          className="mb-delete-btn"
+                          title="Remove branch"
+                          onClick={() => handleDeleteBranch(b.id, b.branch_name || b.company_name)}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* ==========================================================================
               TAB 1: OVERVIEW (RIVERO DASHBOARD EXACT REPRODUCTION)
@@ -1582,116 +2060,143 @@ export default function UnifiedAdminPanel() {
               TAB 2: ATTENDANCE FULL ROSTER VIEW
               ========================================================================== */}
           {activeTab === 'attendance' && (
-            <div className="modern-card">
-              <div className="card-header-flex roster-header-flex">
-                <div>
-                  <h3 className="card-title">Live Attendance Roster</h3>
-                  <p className="card-subtitle">Real-time contactless check-in/out records for today</p>
+            <div>
+              {/* BRANCH FILTER PILLS FOR MASTER ADMIN */}
+              {isMasterAdmin && branches.length > 0 && (
+                <div className="mb-location-filter-wrap">
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#64748B', marginRight: '4px' }}>Location Hub:</span>
+                  <button
+                    type="button"
+                    className={`mb-filter-pill ${selectedBranchFilter === 'all' ? 'active' : ''}`}
+                    onClick={() => handleBranchFilterChange('all')}
+                  >
+                    All Hubs ({branches.length + 1})
+                  </button>
+                  <button
+                    type="button"
+                    className={`mb-filter-pill ${selectedBranchFilter === String(user?.company_id || user?.id || 'hq') ? 'active' : ''}`}
+                    onClick={() => handleBranchFilterChange(user?.company_id || user?.id || 'hq')}
+                  >
+                    Headquarters
+                  </button>
+                  {branches.map(b => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={`mb-filter-pill ${selectedBranchFilter === String(b.id) ? 'active' : ''}`}
+                      onClick={() => handleBranchFilterChange(b.id)}
+                    >
+                      {b.branch_name || b.company_name}
+                    </button>
+                  ))}
                 </div>
+              )}
 
-                <div className="filter-buttons-group">
-                  <button
-                    className={`btn-outline ${activeFilter === 'all' ? 'active' : ''}`}
-                    onClick={() => setActiveFilter('all')}
-                  >
-                    All ({roster.length})
-                  </button>
-                  <button
-                    className="btn-outline"
-                    onClick={() => setActiveFilter('present')}
-                    style={{ color: '#10B981' }}
-                  >
-                    Present ({presentStudents})
-                  </button>
-                  <button
-                    className="btn-outline"
-                    onClick={() => setActiveFilter('absent')}
-                    style={{ color: '#EF4444' }}
-                  >
-                    Absent ({absentStudents})
-                  </button>
-                </div>
-              </div>
+              <div className="modern-card">
+                <div className="card-header-flex roster-header-flex">
+                  <div>
+                    <h3 className="card-title">Live Attendance Roster</h3>
+                    <p className="card-subtitle">Real-time contactless check-in/out records for today</p>
+                  </div>
 
-              <div className="table-responsive">
-                <table className="roster-table">
-                  <thead>
-                    <tr>
-                      <th>Student Name</th>
-                      <th>Check-In</th>
-                      <th>Check-Out</th>
-                      <th>Status</th>
-                      <th>Hours Worked</th>
-                      <th>Photo Proof</th>
-                      <th>Shift Category</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredRoster.map((r) => (
-                      <tr key={r.name}>
-                        <td>
-                          <div className="member-cell">
-                            <div className="avatar">{r.name[0]}</div>
-                            <div>
-                              <div className="name">{r.name}</div>
-                              <div className="sub">{user?.company_name}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td><strong>{r.checkin ? formatTimeIST(r.checkin) : '—'}</strong></td>
-                        <td><strong>{r.checkout ? formatTimeIST(r.checkout) : '—'}</strong></td>
-                        <td>
-                          <span className={`status-chip ${r.status === 'Present' ? 'present' : 'absent'}`}>
-                            {r.status}
-                          </span>
-                        </td>
-                        <td>
-                          <strong style={{ color: '#5B50E5' }}>{r.hours && r.hours !== '0' ? `${r.hours} hrs` : '—'}</strong>
-                        </td>
-                        <td>
-                          {r.has_snapshot ? (
-                            <button
-                              className="btn-outline"
-                              style={{ padding: '4px 10px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                              onClick={() => setModalImage(resolveImageUrl(r.snapshot_url))}
-                            >
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                                <circle cx="12" cy="13" r="4" />
-                              </svg>
-                              View Photo
-                            </button>
-                          ) : (
-                            <span style={{ color: '#94A3B8', fontSize: '0.8rem' }}>No Photo</span>
-                          )}
-                        </td>
-                        <td>
-                          <span className="dept-pill">{r.day_status || 'Regular'}</span>
-                        </td>
-                        <td>
-                          {r.allow_checkout ? (
-                            <button
-                              className="btn-table-action checkout"
-                              onClick={() => handleForceCheckout(r.name)}
-                            >
-                              Force Checkout
-                            </button>
-                          ) : r.checkout ? (
-                            <span style={{ color: '#10B981', fontSize: '0.82rem', fontWeight: '600' }}>✓ Completed</span>
-                          ) : (
-                            <button
-                              className="btn-table-action checkin"
-                              onClick={() => handleForceCheckin(r.name)}
-                            >
-                              Check In
-                            </button>
-                          )}
-                        </td>
-                      </tr>
+                  <div className="filter-buttons-group">
+                    {[
+                      { key: 'all', label: `All (${roster.length})`, variant: 'roster-filter-all' },
+                      { key: 'present', label: `Present (${presentStudents})`, variant: 'roster-filter-present' },
+                      { key: 'absent', label: `Absent (${absentStudents})`, variant: 'roster-filter-absent' }
+                    ].map((f) => (
+                      <button
+                        key={f.key}
+                        type="button"
+                        className={`btn-outline roster-filter-btn ${f.variant} ${activeFilter === f.key ? 'active' : ''}`}
+                        onClick={() => setActiveFilter(f.key)}
+                      >
+                        {f.label}
+                      </button>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
+
+                <div className="table-responsive">
+                  <table className="roster-table">
+                    <thead>
+                      <tr>
+                        <th>Student Name</th>
+                        <th>Check-In</th>
+                        <th>Check-Out</th>
+                        <th>Status</th>
+                        <th>Hours Worked</th>
+                        <th>Photo Proof</th>
+                        <th>Shift Category</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredRoster.map((r) => (
+                        <tr key={r.name}>
+                          <td>
+                            <div className="member-cell">
+                              <div className="avatar">{r.name[0]}</div>
+                              <div>
+                                <div className="name">{r.name}</div>
+                                <div className="sub">{user?.company_name}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td><strong>{r.checkin ? formatTimeIST(r.checkin) : '—'}</strong></td>
+                          <td><strong>{r.checkout ? formatTimeIST(r.checkout) : '—'}</strong></td>
+                          <td>
+                            <span className={`status-chip ${r.status === 'Present' ? 'present' : 'absent'}`}>
+                              {r.status}
+                            </span>
+                          </td>
+                          <td>
+                            <strong style={{ color: '#5B50E5' }}>{r.hours && r.hours !== '0' ? `${r.hours} hrs` : '—'}</strong>
+                          </td>
+                          <td>
+                            {r.has_snapshot ? (
+                              <button
+                                className="btn-outline"
+                                style={{ padding: '4px 10px', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                onClick={() => setModalImage(resolveImageUrl(r.snapshot_url))}
+                              >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                                  <circle cx="12" cy="13" r="4" />
+                                </svg>
+                                View Photo
+                              </button>
+                            ) : (
+                              <span style={{ color: '#94A3B8', fontSize: '0.8rem' }}>No Photo</span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="dept-pill">{r.day_status || 'Regular'}</span>
+                          </td>
+                          <td>
+                            {r.allow_checkout ? (
+                              <button
+                                className="btn-table-action checkout"
+                                onClick={() => handleForceCheckout(r.name)}
+                              >
+                                Force Checkout
+                              </button>
+                            ) : r.checkout ? (
+                              <span style={{ color: '#10B981', fontSize: '0.82rem', fontWeight: '600' }}>✓ Completed</span>
+                            ) : (
+                              <button
+                                className="btn-table-action checkin"
+                                onClick={() => handleForceCheckin(r.name)}
+                              >
+                                Check In
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -1751,89 +2256,129 @@ export default function UnifiedAdminPanel() {
               TAB 4: RECORDS & MEMBER MANAGEMENT
               ========================================================================== */}
           {activeTab === 'records' && (
-            <div className="modern-card">
-              <div className="card-header-flex records-header-flex">
-                <div>
-                  <h3 className="card-title">Enrolled Members ({students.length})</h3>
-                  <p className="card-subtitle">Manage company biometric vector database & registered students</p>
+            <div>
+              {/* BRANCH FILTER PILLS FOR MASTER ADMIN */}
+              {isMasterAdmin && branches.length > 0 && (
+                <div className="mb-location-filter-wrap">
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#64748B', marginRight: '4px' }}>Location Hub:</span>
+                  <button
+                    type="button"
+                    className={`mb-filter-pill ${selectedBranchFilter === 'all' ? 'active' : ''}`}
+                    onClick={() => handleBranchFilterChange('all')}
+                  >
+                    All Hubs ({branches.length + 1})
+                  </button>
+                  <button
+                    type="button"
+                    className={`mb-filter-pill ${selectedBranchFilter === String(user?.company_id || user?.id || 'hq') ? 'active' : ''}`}
+                    onClick={() => handleBranchFilterChange(user?.company_id || user?.id || 'hq')}
+                  >
+                    Headquarters
+                  </button>
+                  {branches.map(b => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={`mb-filter-pill ${selectedBranchFilter === String(b.id) ? 'active' : ''}`}
+                      onClick={() => handleBranchFilterChange(b.id)}
+                    >
+                      {b.branch_name || b.company_name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="modern-card">
+                <div className="card-header-flex records-header-flex">
+                  <div>
+                    <h3 className="card-title">Enrolled Members ({students.length})</h3>
+                    <p className="card-subtitle">Manage company biometric vector database & registered students</p>
+                  </div>
+
+                  <button
+                    className="btn-solid-primary"
+                    onClick={() => setShowAddUserModal(true)}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    Enroll New Student
+                  </button>
                 </div>
 
-                <button
-                  className="btn-solid-primary"
-                  onClick={() => setShowAddUserModal(true)}
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="12" y1="5" x2="12" y2="19" />
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                  </svg>
-                  Enroll New Student
-                </button>
-              </div>
-
-              <div className="table-responsive">
-                <table className="roster-table">
-                  <thead>
-                    <tr>
-                      <th>Student Name</th>
-                      <th>Biometric Vectors</th>
-                      <th>Status</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {students.map((s) => (
-                      <tr key={s.name}>
-                        <td>
-                          <div className="member-cell">
-                            <div className="avatar" style={{ overflow: 'hidden', padding: 0 }}>
-                              {!avatarErrors[`rec_${s.name}`] && s.avatar_url ? (
-                                <img
-                                  src={resolveImageUrl(s.avatar_url)}
-                                  alt={s.name}
-                                  onError={() => setAvatarErrors(prev => ({ ...prev, [`rec_${s.name}`]: true }))}
-                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                />
-                              ) : (
-                                s.name[0]
-                              )}
-                            </div>
-                            <div>
-                              <div className="name">{s.name}</div>
-                              <div className="sub">{user?.company_name}</div>
-                            </div>
-                          </div>
-                        </td>
-                        <td>
-                          <span className="badge-pill">
-                            {s.vector_count || 10} vectors cached
-                          </span>
-                        </td>
-                        <td>
-                          <span className="status-chip present">
-                            ✓ Enrolled
-                          </span>
-                        </td>
-                        <td>
-                          <button
-                            className="btn-table-action checkout"
-                            onClick={() => handleDeleteUser(s.name)}
-                            style={{ color: '#EF4444' }}
-                          >
-                            Delete Student
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-
-                    {students.length === 0 && (
+                <div className="table-responsive">
+                  <table className="roster-table">
+                    <thead>
                       <tr>
-                        <td colSpan="4" style={{ textAlign: 'center', padding: '32px 0', color: '#94A3B8' }}>
-                          No students enrolled yet. Click "Enroll New Student" to get started.
-                        </td>
+                        <th>Student Name</th>
+                        <th>Biometric Vectors</th>
+                        <th>Status</th>
+                        <th>Action</th>
                       </tr>
-                    )}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {students.map((s) => (
+                        <tr key={s.name}>
+                          <td>
+                            <div className="member-cell">
+                              <div className="avatar" style={{ overflow: 'hidden', padding: 0 }}>
+                                {!avatarErrors[`rec_${s.name}`] && s.avatar_url ? (
+                                  <img
+                                    src={resolveImageUrl(s.avatar_url)}
+                                    alt={s.name}
+                                    onError={() => setAvatarErrors(prev => ({ ...prev, [`rec_${s.name}`]: true }))}
+                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                  />
+                                ) : (
+                                  s.name[0]
+                                )}
+                              </div>
+                              <div>
+                                <div className="name">
+                                  {s.name}
+                                  {s.branch_name && (
+                                    <span style={{ marginLeft: '8px', fontSize: '0.72rem', background: '#F1F5F9', color: '#6857DF', padding: '2px 8px', borderRadius: '12px', fontWeight: 600 }}>
+                                      {s.branch_name}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="sub">{s.branch_name ? `${s.branch_name} • ${user?.company_name}` : user?.company_name}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <span className="badge-pill">
+                              {s.vector_count || 10} vectors cached
+                            </span>
+                          </td>
+                          <td>
+                            <span className="status-chip present">
+                              ✓ Enrolled
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              className="btn-table-action checkout"
+                              onClick={() => handleDeleteUser(s.name)}
+                              style={{ color: '#EF4444' }}
+                            >
+                              Delete Student
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+
+                      {students.length === 0 && (
+                        <tr>
+                          <td colSpan="4" style={{ textAlign: 'center', padding: '32px 0', color: '#94A3B8' }}>
+                            No students enrolled yet. Click "Enroll New Student" to get started.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}

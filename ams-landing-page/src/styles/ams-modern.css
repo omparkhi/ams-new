@@ -176,9 +176,14 @@ body {
 .sidebar-brand-logo {
   height: 30px;
   max-height: 30px;
+  width: auto;
   display: block;
   margin: 0;
   object-fit: contain;
+}
+
+.sidebar-brand-logo-compact {
+  display: none;
 }
 
 /* 100% clean, borderless and background-free toggle button */
@@ -233,11 +238,31 @@ body {
   width: 70px;
 }
 
+.modern-sidebar.collapsed .sidebar-brand-row {
+  padding: 0 2px 0 16px;
+}
+
 .modern-sidebar.collapsed .sidebar-brand-link {
-  opacity: 0;
-  transform: scale(0.9);
-  pointer-events: none;
-  visibility: hidden;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  visibility: visible;
+  max-width: 38px;
+  flex-shrink: 0;
+}
+
+.modern-sidebar.collapsed .sidebar-brand-logo-full {
+  display: none;
+}
+
+.modern-sidebar.collapsed .sidebar-brand-logo-compact {
+  display: block;
+}
+
+.modern-sidebar.collapsed .sidebar-collapse-btn {
+  right: 3px;
+  width: 18px;
+  height: 28px;
 }
 
 /* Collapsed state (> icon rotated anticlockwise) and hover scale */
@@ -396,12 +421,152 @@ body {
 }
 
 .sidebar-footer {
-  padding: 16px 10px 20px 10px;
+  padding: 12px 10px 16px 10px;
   border-top: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow: visible;
+  position: relative;
+}
+
+/* Sidebar Profile Pill & Popover (ChatGPT/Linear Style) */
+.sp-menu-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.sp-trigger-pill {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.sp-trigger-pill:hover,
+.sp-trigger-pill.open {
+  background: #EFEFEF;
+  border-color: transparent;
+}
+
+.sp-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #818CF8;
+  color: #FFFFFF;
+  font-size: 0.80rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   overflow: hidden;
+}
+
+.sp-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sp-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: #0F172A;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-chevron {
+  color: #64748B;
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+
+.sp-trigger-pill.open .sp-chevron {
+  transform: rotate(180deg);
+}
+
+.modern-sidebar.collapsed .sp-trigger-pill {
+  padding: 6px;
+  justify-content: center;
+  background: transparent;
+}
+
+.modern-sidebar.collapsed .sp-name,
+.modern-sidebar.collapsed .sp-chevron {
+  display: none;
+}
+
+.sp-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 215px;
+  width: 100%;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  z-index: 300;
+  overflow: hidden;
+  animation: fadeIn 0.15s ease-out;
+}
+
+.sp-popover-logout {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  color: #DC2626;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+
+.sp-popover-logout:hover {
+  background: #FEF2F2;
+}
+
+.sp-popover-divider {
+  height: 1px;
+  background: #F1F5F9;
+  width: 100%;
+}
+
+.sp-popover-email {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  color: #64748B;
+  font-size: 0.85rem;
+}
+
+.sp-popover-email-text {
+  color: #1E293B;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tenant-badge {
@@ -771,6 +936,59 @@ body {
   align-items: flex-start;
   justify-content: space-between;
   margin-bottom: 18px;
+}
+
+.roster-header-flex {
+  align-items: center;
+  gap: 16px;
+}
+
+.filter-buttons-group {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.filter-buttons-group .roster-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.filter-buttons-group .roster-filter-all.active {
+  background-color: #EEF2FF;
+  border-color: #6857DF;
+  color: #6857DF;
+}
+
+.filter-buttons-group .roster-filter-present {
+  color: #10B981;
+}
+
+.filter-buttons-group .roster-filter-present.active {
+  background-color: #ECFDF5;
+  border-color: #10B981;
+  color: #059669;
+}
+
+.filter-buttons-group .roster-filter-absent {
+  color: #EF4444;
+}
+
+.filter-buttons-group .roster-filter-absent.active {
+  background-color: #FEF2F2;
+  border-color: #EF4444;
+  color: #DC2626;
 }
 
 .card-title {
@@ -2095,9 +2313,26 @@ body {
 
   .sidebar-close-btn {
     display: flex;
+    right: 12px;
   }
 
   .sidebar-collapse-btn {
+    display: none;
+  }
+
+  .modern-sidebar.collapsed .sidebar-brand-row {
+    padding: 0 16px 0 20px;
+  }
+
+  .modern-sidebar.collapsed .sidebar-brand-link {
+    max-width: 150px;
+  }
+
+  .modern-sidebar.collapsed .sidebar-brand-logo-full {
+    display: block;
+  }
+
+  .modern-sidebar.collapsed .sidebar-brand-logo-compact {
     display: none;
   }
 
@@ -3417,4 +3652,404 @@ body {
 .kiosk-open-btn:hover {
   background: #F8FAFC;
   border-color: #CBD5E1;
+}
+
+/* ==========================================================================
+   MULTI-BRANCH & INTERNSHIP HUB STYLES
+   ========================================================================== */
+
+/* ==========================================================================
+   MULTI-BRANCH & INTERNSHIP HUB STYLES (CLEAN PAYROLL-MATCHED)
+   ========================================================================== */
+
+.mb-hub-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: fadeIn 0.25s ease-in-out;
+}
+
+.mb-hub-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 20px 24px;
+  box-shadow: none;
+}
+
+.mb-hub-header-left h2 {
+  font-size: 1.05rem;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+  color: #0F172A;
+  margin: 0 0 4px 0;
+}
+
+.mb-hub-header-left p {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: #64748B;
+  margin: 0;
+}
+
+.mb-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #6857DF;
+  color: #FFFFFF;
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: none;
+}
+
+.mb-btn-primary:hover {
+  background: #5846D4;
+  transform: translateY(-1px);
+}
+
+.mb-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #FFFFFF;
+  color: #475569;
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mb-btn-outline:hover {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+  color: #1E293B;
+}
+
+/* In-Page Add Branch Form Card */
+.mb-form-card {
+  background: #FFFFFF;
+  border: 1px solid #C7D2FE;
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: none;
+  animation: slideDown 0.2s ease-out;
+}
+
+.mb-form-header {
+  margin-bottom: 18px;
+}
+
+.mb-form-header h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #0F172A;
+  margin: 0 0 4px 0;
+}
+
+.mb-form-header p {
+  font-size: 0.84rem;
+  color: #64748B;
+  margin: 0;
+}
+
+.mb-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.mb-input-group label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: #475569;
+  margin-bottom: 6px;
+}
+
+.mb-input-group input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  color: #0F172A;
+  background: #F8FAFC;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  box-sizing: border-box;
+}
+
+.mb-input-group input:focus {
+  outline: none;
+  border-color: #6857DF;
+  background: #FFFFFF;
+}
+
+.mb-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* WhatsApp Share Credential Card */
+.mb-share-card {
+  background: #FFFFFF;
+  border: 1px solid #C7D2FE;
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: none;
+  animation: fadeIn 0.2s ease;
+}
+
+.mb-share-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #ECFDF5;
+  color: #059669;
+  border: 1px solid #A7F3D0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.mb-share-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 16px 0;
+}
+
+.mb-share-item-label {
+  font-size: 0.75rem;
+  color: #64748B;
+  font-weight: 500;
+}
+
+.mb-share-item-val {
+  font-size: 0.92rem;
+  color: #0F172A;
+  font-weight: 600;
+  font-family: monospace;
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.mb-btn-whatsapp {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #25D366;
+  color: #FFFFFF;
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mb-btn-whatsapp:hover {
+  background: #20BD5A;
+}
+
+/* Branches Grid */
+.mb-branches-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.mb-branch-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.mb-branch-card:hover {
+  transform: translateY(-1px);
+  border-color: #CBD5E1;
+}
+
+.mb-branch-card.is-hq {
+  border-color: #C7D2FE;
+  background: #FFFFFF;
+  position: relative;
+}
+
+.mb-hq-pill {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  background: #EEF2FF;
+  color: #6857DF;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.mb-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.mb-card-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #F1F5F9;
+  color: #475569;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.95rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.mb-branch-title {
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: #0F172A;
+  margin: 0 0 2px 0;
+}
+
+.mb-branch-subtitle {
+  font-size: 0.8rem;
+  color: #64748B;
+  margin: 0;
+}
+
+.mb-metrics-box {
+  background: #F8FAFC;
+  border: 1px solid #F1F5F9;
+  border-radius: 10px;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.mb-metric-num {
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: #0F172A;
+}
+
+.mb-metric-lbl {
+  font-size: 0.75rem;
+  color: #64748B;
+  font-weight: 500;
+  margin-top: 2px;
+}
+
+.mb-card-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 14px;
+  border-top: 1px solid #F1F5F9;
+}
+
+.mb-kiosk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #6857DF;
+  background: #EEF2FF;
+  padding: 6px 12px;
+  border-radius: 8px;
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+
+.mb-kiosk-btn:hover {
+  background: #E0E7FF;
+  color: #5846D4;
+}
+
+.mb-delete-btn {
+  background: transparent;
+  border: none;
+  color: #94A3B8;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  transition: all 0.15s ease;
+}
+
+.mb-delete-btn:hover {
+  color: #EF4444;
+  background: #FEE2E2;
+}
+
+/* Location Filter Bar for Attendance and Records */
+.mb-location-filter-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 18px;
+}
+
+.mb-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: #FFFFFF;
+  color: #475569;
+  border: 1px solid #E2E8F0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.mb-filter-pill:hover {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+  color: #1E293B;
+}
+
+.mb-filter-pill.active {
+  background: #6857DF;
+  color: #FFFFFF;
+  border-color: #6857DF;
 }

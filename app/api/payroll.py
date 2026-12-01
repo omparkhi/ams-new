@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 def admin_only(f):
     @wraps(f)
     def decorated(current_user, *args, **kwargs):
-        if current_user.get('role') == 'kiosk':
+        if current_user.get('role') in ('kiosk', 'member'):
             return jsonify({'error': 'Access Denied: Confidential payroll data is restricted to company administrators.'}), 403
         return f(current_user, *args, **kwargs)
     return decorated

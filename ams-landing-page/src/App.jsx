@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import './styles/riveero.css';
 
 // Auth Context & Protected Route
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 
 // SaaS Auth & Application Pages
@@ -11,6 +11,15 @@ import Signup from './pages/auth/Signup';
 import Login from './pages/auth/Login';
 import OrgKioskPortal from './pages/kiosk/OrgKioskPortal';
 import UnifiedAdminPanel from './pages/app/UnifiedAdminPanel';
+import MemberDashboard from './pages/app/MemberDashboard';
+
+function RoleAwareDashboard() {
+  const { user } = useAuth();
+  if (user?.role === 'member') {
+    return <MemberDashboard />;
+  }
+  return <UnifiedAdminPanel />;
+}
 import AppLayout from './pages/app/AppLayout';
 import Dashboard from './pages/app/Dashboard';
 import Kiosk from './pages/app/Kiosk';
@@ -56,12 +65,12 @@ export default function App() {
           <Route path="/kiosk/:orgSlug" element={<OrgKioskPortal />} />
           <Route path="/:orgSlug/kiosk" element={<OrgKioskPortal />} />
 
-          {/* Exact Unified Office Admin Panel from admin_panel.html */}
+          {/* Exact Unified Office Admin Panel or Scoped Member Dashboard */}
           <Route
             path="/app"
             element={
               <ProtectedRoute>
-                <UnifiedAdminPanel />
+                <RoleAwareDashboard />
               </ProtectedRoute>
             }
           />
@@ -69,7 +78,7 @@ export default function App() {
             path="/app/dashboard"
             element={
               <ProtectedRoute>
-                <UnifiedAdminPanel />
+                <RoleAwareDashboard />
               </ProtectedRoute>
             }
           />

@@ -184,6 +184,12 @@ def init_db_schema():
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Geofence Enabled" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Office IP" VARCHAR(100) DEFAULT '';
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "IP Verification Enabled" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Email Verified" INTEGER DEFAULT 0;
+        """)
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_email_unique
+            ON Companies (LOWER(TRIM("Email")))
+            WHERE "Email" IS NOT NULL AND TRIM("Email") != '';
         """)
 
         # 2. Users Table
@@ -194,6 +200,32 @@ def init_db_schema():
                 "User Name" VARCHAR(150) NOT NULL,
                 UNIQUE("Company ID", "User Name")
             );
+        """)
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Email" VARCHAR(255) DEFAULT \'\';')
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Password" TEXT DEFAULT \'\';')
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Role" VARCHAR(30) DEFAULT \'member\';')
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Email Verified" INTEGER DEFAULT 0;')
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;')
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
+            ON Users (LOWER(TRIM("Email")))
+            WHERE "Email" IS NOT NULL AND TRIM("Email") != '';
+        """)
+
+        # 2b. Email OTP Verification Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS EmailOTPs (
+                id SERIAL PRIMARY KEY,
+                email VARCHAR(255) NOT NULL,
+                purpose VARCHAR(50) NOT NULL,
+                otp_hash TEXT NOT NULL,
+                attempts INTEGER DEFAULT 0,
+                consumed INTEGER DEFAULT 0,
+                expires_at TIMESTAMP NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_email_otps_lookup
+            ON EmailOTPs (LOWER(email), purpose, consumed);
         """)
 
         # 3. Attendance Records Table

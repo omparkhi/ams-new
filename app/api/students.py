@@ -31,7 +31,10 @@ logger = logging.getLogger(__name__)
 def list_students(current_user):
     """
     List all students enrolled in the current company tenant.
+    Supports multi-branch roll-up or branch filtering for Master Admins.
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     conn = get_db_connection()
     if not conn:
@@ -39,20 +42,52 @@ def list_students(current_user):
 
     try:
         cursor = conn.cursor()
-        cursor.execute('SELECT "User Name" FROM Users WHERE "Company ID" = ? ORDER BY "User Name" ASC', (company_id,))
-        users = [row['User Name'] for row in cursor.fetchall()]
+        cursor.execute('SELECT "Role", "Account Type", "Company Name" FROM Companies WHERE "Company ID" = ?', (company_id,))
+        caller_comp = cursor.fetchone()
+        is_master = caller_comp and (caller_comp['Role'] == 'master_admin' or caller_comp['Account Type'] == 'multi_branch')
 
-        encodings = load_encodings(company_id)
+        branch_id = request.args.get('branch_id')
+        target_ids = [company_id]
+        branch_map = {company_id: caller_comp['Company Name'] if caller_comp else 'Headquarters'}
+
+        if is_master:
+            cursor.execute('SELECT "Company ID", "Branch Name", "Company Name" FROM Companies WHERE "Parent Company ID" = ?', (company_id,))
+            child_branches = cursor.fetchall()
+            for b in child_branches:
+                b_cid = b['Company ID']
+                b_name = b['Branch Name'] or b['Company Name'] or f"Branch #{b_cid}"
+                branch_map[b_cid] = b_name
+
+            if branch_id and branch_id != 'all':
+                if branch_id in branch_map:
+                    target_ids = [branch_id]
+            else:
+                target_ids = [company_id] + [b['Company ID'] for b in child_branches]
+
+        placeholders = ', '.join(['?'] * len(target_ids))
+        cursor.execute(f'SELECT "User Name", "Company ID" FROM Users WHERE "Company ID" IN ({placeholders}) ORDER BY "User Name" ASC', tuple(target_ids))
+        users_rows = cursor.fetchall()
+
         from app.utils.attendance_utils import TEMP_CHECKIN_IMAGES_DIR
         import urllib.parse
         students = []
-        for name in users:
-            profile_name = f"{company_id}_{name}_profile.jpg"
+
+        encodings_cache = {}
+        for cid in target_ids:
+            encodings_cache[cid] = load_encodings(cid)
+
+        for u in users_rows:
+            name = u['User Name']
+            u_cid = u['Company ID']
+            c_encs = encodings_cache.get(u_cid, {})
+            profile_name = f"{u_cid}_{name}_profile.jpg"
             has_profile = os.path.exists(os.path.join(TEMP_CHECKIN_IMAGES_DIR, profile_name))
             students.append({
                 'name': name,
-                'has_biometrics': name in encodings,
-                'vector_count': len(encodings.get(name, [])),
+                'company_id': u_cid,
+                'branch_name': branch_map.get(u_cid, 'Headquarters'),
+                'has_biometrics': name in c_encs,
+                'vector_count': len(c_encs.get(name, [])),
                 'avatar_url': f"/api/attendance/snapshot/{urllib.parse.quote(profile_name)}" if has_profile else None
             })
 
@@ -231,6 +266,8 @@ def delete_student(current_user, name):
     Deletes a student from the database AND purges their face vector from the biometric model.
     Fixes the orphan biometric bug!
     """
+    if current_user.get('role') in ('kiosk', 'member'):
+        return jsonify({'error': 'Unauthorized: Administrator privileges required.'}), 403
     company_id = current_user.get('company_id')
     table_name = company_id.replace(" ", "_")
 

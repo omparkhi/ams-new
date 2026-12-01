@@ -232,7 +232,7 @@
   margin: auto auto;
   background: rgba(142, 132, 238, 0.5);
   width: 100%;
-  max-width: 500px;
+  max-width: 540px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 16px;
   padding: 20px;
@@ -306,7 +306,7 @@
   width: 100%;
   min-width: 0;
   background: #8E84EE;
-  /* Exact dark translucent tint from reference screenshot */
+  /* Exact dark translucent tint matching Login */
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 8px;
   padding: 0 12px;
@@ -367,7 +367,7 @@
 
 .signup-text-input::placeholder {
   color: rgba(255, 255, 255, 0.45);
-  /* Soft muted light placeholder matching reference */
+  /* Exact match to Login placeholder styling */
   font-size: 16px;
   font-weight: 400;
 }
@@ -1002,4 +1002,86 @@
     opacity: 1;
     transform: scale(1);
   }
+}
+
+/* Role Switcher & Member Biometric Enrollment Step */
+.signup-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 20px;
+  padding: 4px;
+  margin-bottom: 14px;
+}
+
+.signup-mode-tab {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.85);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 8px 12px;
+  border-radius: 16px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.signup-mode-tab:hover {
+  color: #FFFFFF;
+}
+
+.signup-mode-tab.active {
+  background: #FFFFFF;
+  color: #3730A3;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.member-bio-camera-box {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #0F172A;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  margin-bottom: 12px;
+}
+
+.member-bio-camera-box video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.member-bio-guide {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 56%;
+  height: 70%;
+  border: 2px dashed rgba(255, 255, 255, 0.72);
+  border-radius: 16px;
+  pointer-events: none;
+}
+
+.member-bio-progress-track {
+  width: 100%;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.member-bio-progress-fill {
+  height: 100%;
+  background: #34D399;
+  border-radius: 999px;
+  transition: width 0.12s linear;
 }

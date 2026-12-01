@@ -80,8 +80,9 @@ class ApiService {
   }
 
   // Students Endpoints
-  getStudents() {
-    return this.request('/students', { method: 'GET' });
+  getStudents(params = {}) {
+    const query = typeof params === 'string' ? `branch_id=${encodeURIComponent(params)}` : new URLSearchParams(params).toString();
+    return this.request(`/students${query ? `?${query}` : ''}`, { method: 'GET' });
   }
 
   enrollStudent(data) {
@@ -100,8 +101,9 @@ class ApiService {
   }
 
   // Attendance Endpoints
-  getTodayAttendance() {
-    return this.request('/attendance/today', { method: 'GET' });
+  getTodayAttendance(params = {}) {
+    const query = typeof params === 'string' ? `branch_id=${encodeURIComponent(params)}` : new URLSearchParams(params).toString();
+    return this.request(`/attendance/today${query ? `?${query}` : ''}`, { method: 'GET' });
   }
 
   forceCheckin(name) {
@@ -196,6 +198,69 @@ class ApiService {
   getPayslip(userName, month, year) {
     const query = new URLSearchParams({ user_name: userName, month, year }).toString();
     return this.request(`/payroll/payslip?${query}`, { method: 'GET' });
+  }
+
+  // Email OTP Verification (Brevo)
+  sendEmailOtp(payload) {
+    return this.request('/auth/send-otp', { method: 'POST', body: payload });
+  }
+
+  verifyEmailOtp(payload) {
+    return this.request('/auth/verify-otp', { method: 'POST', body: payload });
+  }
+
+  verifyBranchManagerEmail(payload) {
+    return this.request('/branches/verify-manager-email', { method: 'POST', body: payload });
+  }
+
+  // Branch & Multi-Location Management
+  getBranches() {
+    return this.request('/branches', { method: 'GET' });
+  }
+
+  createBranch(payload) {
+    return this.request('/branches', {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  deleteBranch(branchId) {
+    return this.request(`/branches/${encodeURIComponent(branchId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  // Employee / Student Member Portal Endpoints
+  verifyMemberKiosk(payload) {
+    return this.request('/auth/member-verify-kiosk', { method: 'POST', body: payload });
+  }
+
+  registerMember(payload) {
+    return this.request('/auth/member-register', { method: 'POST', body: payload });
+  }
+
+  getMemberDashboard(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/member/dashboard${query ? `?${query}` : ''}`, { method: 'GET' });
+  }
+
+  getMemberPayslips() {
+    return this.request('/member/payslips', { method: 'GET' });
+  }
+
+  async downloadMemberExcel(month, year) {
+    const token = this.getToken();
+    const query = new URLSearchParams({ month, year, token }).toString();
+    const blob = await this.request(`/member/export-excel?${query}`, { method: 'GET', isBlob: true });
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = `My_Attendance_${month}_${year}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(downloadUrl);
   }
 }
 

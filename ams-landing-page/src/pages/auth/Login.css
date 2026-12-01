@@ -242,7 +242,7 @@
 
 /* Error Alert */
 .login-alert-error {
-  background-color: rgba(239, 68, 68, 0.18);
+  background-color: rgb(198, 46, 46);
   border: 1px solid rgba(248, 113, 113, 0.4);
   color: #FEE2E2;
   padding: 8px 12px;

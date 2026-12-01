@@ -24,8 +24,27 @@ export default function Login() {
     setSubmitting(true);
 
     try {
-      await login(username, password);
-      navigate(from, { replace: true });
+      const loggedInUser = await login(username, password);
+      if (loggedInUser?.is_first_login) {
+        const orgData = {
+          company_id: loggedInUser.company_id || '',
+          company_name: loggedInUser.company_name || '',
+          branch_name: loggedInUser.branch_name || '',
+          username: loggedInUser.username || '',
+          slug: loggedInUser.slug || '',
+          kiosk_pin: loggedInUser.kiosk_pin || '123456',
+          is_branch_onboarding: true
+        };
+        localStorage.removeItem('ams_onboarding_structure');
+        localStorage.removeItem('ams_onboarding_shift');
+        localStorage.removeItem('ams_onboarding_geo');
+        localStorage.removeItem('ams_onboarding_network');
+        localStorage.setItem('ams_onboarding_org', JSON.stringify(orgData));
+        localStorage.setItem('ams_onboarding_step', '1');
+        navigate('/signup/onboard', { replace: true });
+      } else {
+        navigate(from, { replace: true });
+      }
     } catch (err) {
       setError(err.message || 'Invalid username or password. Please verify your credentials.');
     } finally {
@@ -109,10 +128,10 @@ export default function Login() {
           )}
 
           <form onSubmit={handleSubmit} noValidate>
-            {/* Admin Username or Email */}
+            {/* Username or Work Email */}
             <div className="login-form-group">
               <label className="login-form-label" htmlFor="username">
-                Admin Username or Email <span className="required-star">*</span>
+                Username or Work Email <span className="required-star">*</span>
               </label>
               <div className="login-input-box">
                 <span className="login-input-icon">
