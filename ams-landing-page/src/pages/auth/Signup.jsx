@@ -6,6 +6,7 @@ import loaderAnimation from '../../assets/Loader.json';
 import OnboardingModal from './OnboardingModal';
 import MemberAuthCard from '../../components/MemberAuthCard';
 import EmailOtpVerification from '../../components/EmailOtpVerification';
+import PrivacyConsentCheckbox from '../../components/PrivacyConsentCheckbox';
 import api from '../../services/api';
 import './Signup.css';
 
@@ -95,6 +96,7 @@ export default function Signup() {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [orgConsentAccepted, setOrgConsentAccepted] = useState(false);
 
   // --------------------------------------------------------------------------
   // Step 1: Validate Org Form & Send Brevo OTP; Step 2: Register Workspace
@@ -122,6 +124,10 @@ export default function Signup() {
     }
     if (accountData.password.length < 6) {
       setError('Password must be at least 6 characters long.');
+      return;
+    }
+    if (!orgConsentAccepted) {
+      setError('Please accept the Privacy Policy (DPDP Act, 2023) to continue.');
       return;
     }
 
@@ -153,6 +159,7 @@ export default function Signup() {
         email: accountData.email.trim(),
         password: accountData.password,
         otp_verification_token: otpVerificationToken,
+        consent_accepted: orgConsentAccepted,
         check_in_time: '09:00',
         check_out_time: '18:00',
         required_hours: '8.0',
@@ -471,6 +478,13 @@ export default function Signup() {
                   </div>
                 </div>
               </div>
+
+              <PrivacyConsentCheckbox
+                id="org_privacy_consent"
+                checked={orgConsentAccepted}
+                onChange={setOrgConsentAccepted}
+                mode="organization"
+              />
 
               <button type="submit" disabled={submitting} className="signup-submit-btn">
                 {submitting ? (

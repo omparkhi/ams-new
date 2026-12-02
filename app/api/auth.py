@@ -62,6 +62,19 @@ def token_required(f):
 
 
 EMAIL_REGEX = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+PRIVACY_POLICY_VERSION = 'dpdp-2026-v1'
+
+
+def _is_consent_accepted(data):
+    """Verify explicit affirmative DPDP consent flag in signup/verification payloads."""
+    val = (data or {}).get('consent_accepted')
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return val == 1
+    if isinstance(val, str):
+        return val.strip().lower() in ('true', '1', 'yes')
+    return False
 
 
 def _check_email_available(cursor, email, exclude_company_id=None):
@@ -283,6 +296,8 @@ def register_company():
         return jsonify({'error': 'Company Name, Username, Work Email, and Password are required.'}), 400
     if not EMAIL_REGEX.match(email):
         return jsonify({'error': 'Please enter a valid work email address.'}), 400
+    if not _is_consent_accepted(data):
+        return jsonify({'error': 'Please accept the Privacy Policy (DPDP Act, 2023) to create your account.'}), 400
 
     token_ok, token_err = verify_otp_verified_token(otp_verification_token, email, 'org_signup')
     if not token_ok:
@@ -340,21 +355,24 @@ def register_company():
         # Generate randomized 6-digit Kiosk PIN
         kiosk_pin = str(random.randint(100000, 999999))
 
-        # Hash password
+        # Hash password & stamp DPDP consent audit metadata
         password_hash = generate_password_hash(password)
+        consent_at = datetime.datetime.utcnow()
 
         # Insert new company record
         cursor.execute("""
             INSERT INTO Companies (
                 "Company ID", "Company Name", "Username", "Password",
                 "Leaves Per Month", "Address", "Contact", "Email", "Email Verified",
+                "Privacy Consent Accepted", "Privacy Consent At", "Privacy Policy Version",
                 "Check In Time", "Check Out Time", "Required Hours",
                 "Slug", "Kiosk PIN"
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?, ?)
         """, (
             company_id, company_name, username, password_hash,
             leaves_per_month, address, contact, email,
+            consent_at, PRIVACY_POLICY_VERSION,
             check_in_time, check_out_time, required_hours,
             slug, kiosk_pin
         ))
@@ -788,6 +806,9 @@ def member_register():
     otp_verification_token = (data.get('otp_verification_token') or '').strip()
     images = data.get('images', [])
 
+    if not _is_consent_accepted(data):
+        return jsonify({'error': 'Please accept the Privacy Policy (DPDP Act, 2023) before enrolling biometrics.'}), 400
+
     token_ok, token_err = verify_otp_verified_token(otp_verification_token, email, 'member_signup')
     if not token_ok:
         return jsonify({'error': token_err}), 400
@@ -843,18 +864,26 @@ def member_register():
                 }), 409
 
         password_hash = generate_password_hash(password)
+        consent_at = datetime.datetime.utcnow()
 
         # Upsert member record into Users + tenant table + default Leaves
         cursor.execute(f'CREATE TABLE IF NOT EXISTS "{table_name}" (Name TEXT)')
         cursor.execute("""
-            INSERT INTO Users ("Company ID", "User Name", "Email", "Email Verified", "Password", "Role")
-            VALUES (?, ?, ?, 1, ?, 'member')
+            INSERT INTO Users (
+                "Company ID", "User Name", "Email", "Email Verified",
+                "Privacy Consent Accepted", "Privacy Consent At", "Privacy Policy Version",
+                "Password", "Role"
+            )
+            VALUES (?, ?, ?, 1, 1, ?, ?, ?, 'member')
             ON CONFLICT ("Company ID", "User Name") DO UPDATE SET
                 "Email" = excluded."Email",
                 "Email Verified" = 1,
+                "Privacy Consent Accepted" = 1,
+                "Privacy Consent At" = excluded."Privacy Consent At",
+                "Privacy Policy Version" = excluded."Privacy Policy Version",
                 "Password" = excluded."Password",
                 "Role" = 'member'
-        """, (company_id, full_name, email, password_hash))
+        """, (company_id, full_name, email, consent_at, PRIVACY_POLICY_VERSION, password_hash))
 
         cursor.execute(f'SELECT 1 FROM "{table_name}" WHERE Name = ?', (full_name,))
         if not cursor.fetchone():

@@ -8,7 +8,7 @@ from werkzeug.security import generate_password_hash
 from app.utils.db_utils import get_db_connection
 from app.utils.attendance_utils import get_ist_now
 from app.utils.email_utils import verify_otp_verified_token
-from .auth import token_required, generate_token, _check_email_available, EMAIL_REGEX
+from .auth import token_required, generate_token, _check_email_available, _is_consent_accepted, EMAIL_REGEX, PRIVACY_POLICY_VERSION
 from . import api_bp
 
 logger = logging.getLogger(__name__)
@@ -362,6 +362,8 @@ def verify_branch_manager_email(current_user):
 
     if not email or not EMAIL_REGEX.match(email):
         return jsonify({'error': 'Please enter a valid email address.'}), 400
+    if not _is_consent_accepted(data):
+        return jsonify({'error': 'Please accept the Privacy Policy (DPDP Act, 2023) to continue.'}), 400
 
     token_ok, token_err = verify_otp_verified_token(otp_verification_token, email, 'branch_setup')
     if not token_ok:
@@ -377,10 +379,16 @@ def verify_branch_manager_email(current_user):
         if not is_avail:
             return jsonify({'error': email_err}), 409
 
-        cursor.execute(
-            'UPDATE Companies SET "Email" = ?, "Email Verified" = 1 WHERE "Company ID" = ?',
-            (email, company_id)
-        )
+        consent_at = datetime.utcnow()
+        cursor.execute("""
+            UPDATE Companies
+            SET "Email" = ?,
+                "Email Verified" = 1,
+                "Privacy Consent Accepted" = 1,
+                "Privacy Consent At" = ?,
+                "Privacy Policy Version" = ?
+            WHERE "Company ID" = ?
+        """, (email, consent_at, PRIVACY_POLICY_VERSION, company_id))
         conn.commit()
 
         return jsonify({

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import EmailOtpVerification from './EmailOtpVerification';
+import PrivacyConsentCheckbox from './PrivacyConsentCheckbox';
 
 function EyeToggleButton({ visible, onToggle }) {
   return (
@@ -53,6 +54,7 @@ export default function MemberAuthCard({
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [memberConsentAccepted, setMemberConsentAccepted] = useState(false);
   const [memberData, setMemberData] = useState({
     full_name: '',
     email: '',
@@ -149,6 +151,10 @@ export default function MemberAuthCard({
       reportError('Kiosk Link / Code and Kiosk Security PIN are required.');
       return;
     }
+    if (!memberConsentAccepted) {
+      reportError('Please accept the Privacy Policy (DPDP Act, 2023) before continuing.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -212,6 +218,7 @@ export default function MemberAuthCard({
         kiosk_link: effectiveKioskLink,
         kiosk_pin: memberData.kiosk_pin.trim(),
         otp_verification_token: otpVerificationToken,
+        consent_accepted: memberConsentAccepted,
         images: frames
       });
 
@@ -492,6 +499,13 @@ export default function MemberAuthCard({
               </div>
             </div>
           </div>
+
+          <PrivacyConsentCheckbox
+            id="member_privacy_consent"
+            checked={memberConsentAccepted}
+            onChange={setMemberConsentAccepted}
+            mode="member"
+          />
 
           <button type="submit" disabled={submitting} className="signup-submit-btn">
             {submitting ? 'Sending Verification Code...' : 'Verify Email & Continue →'}

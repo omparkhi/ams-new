@@ -454,6 +454,83 @@
   cursor: not-allowed;
 }
 
+/* DPDP Privacy Policy Consent Checkbox */
+.signup-consent-group {
+  margin: 12px 0 14px 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.signup-consent-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.92);
+  letter-spacing: normal;
+}
+
+.signup-consent-box {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  margin-top: 2px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.12);
+  color: #3730A3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.16s ease;
+  box-sizing: border-box;
+}
+
+.signup-consent-box:hover {
+  border-color: #FFFFFF;
+}
+
+.signup-consent-box.checked {
+  background: #FFFFFF;
+  border-color: #FFFFFF;
+}
+
+.signup-consent-box:focus-within {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+
+.signup-consent-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.signup-consent-text {
+  flex: 1;
+}
+
+.signup-consent-link {
+  color: #FFFFFF;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: opacity 0.15s ease;
+}
+
+.signup-consent-link:hover {
+  opacity: 0.88;
+}
+
 /* Bottom Sign In Link */
 .signup-signin-footer {
   margin-top: 10px;

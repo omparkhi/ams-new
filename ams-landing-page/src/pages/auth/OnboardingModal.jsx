@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { Lottie } from 'lottie-react';
 import congratulationsAnimation from '../../assets/Congratulations.json';
 import EmailOtpVerification from '../../components/EmailOtpVerification';
+import PrivacyConsentCheckbox from '../../components/PrivacyConsentCheckbox';
 import api from '../../services/api';
 import './OnboardingModal.css';
 
@@ -123,6 +124,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
   const [branchEmail, setBranchEmail] = useState(() => user?.email || '');
   const [branchOtpStep, setBranchOtpStep] = useState('email'); // 'email' | 'otp'
   const [branchOtpCooldown, setBranchOtpCooldown] = useState(45);
+  const [branchConsentAccepted, setBranchConsentAccepted] = useState(false);
 
   // Step 0: Organization Structure (persisted across refreshes)
   const [structureData, setStructureData] = useState(() => {
@@ -336,6 +338,10 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
       setError('Please enter a valid work or personal email address.');
       return;
     }
+    if (!branchConsentAccepted) {
+      setError('Please accept the Privacy Policy (DPDP Act, 2023) to continue.');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -360,7 +366,8 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
     try {
       await api.verifyBranchManagerEmail({
         email: branchEmail.trim(),
-        otp_verification_token: otpVerificationToken
+        otp_verification_token: otpVerificationToken,
+        consent_accepted: branchConsentAccepted
       });
       setBranchEmailJustVerified(true);
       if (refreshUser) {
@@ -592,9 +599,15 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                       />
                     </div>
                   </div>
-                  <p style={{ fontSize: '13.5px', color: 'rgba(255, 255, 255, 0.92)', margin: '0 0 18px 0', lineHeight: 1.5, fontWeight: 400 }}>
+                  <p style={{ fontSize: '13.5px', color: 'rgba(255, 255, 255, 0.92)', margin: '0 0 12px 0', lineHeight: 1.5, fontWeight: 400 }}>
                     We will send a 6-digit verification code to verify your email and link it to <strong>{org?.branch_name || org?.company_name || 'this branch'}</strong>.
                   </p>
+                  <PrivacyConsentCheckbox
+                    id="branch_privacy_consent"
+                    checked={branchConsentAccepted}
+                    onChange={setBranchConsentAccepted}
+                    mode="branch"
+                  />
                   <button
                     type="submit"
                     disabled={submitting}

@@ -185,6 +185,9 @@ def init_db_schema():
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Office IP" VARCHAR(100) DEFAULT '';
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "IP Verification Enabled" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Email Verified" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent Accepted" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent At" TIMESTAMP DEFAULT NULL;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Policy Version" VARCHAR(30) DEFAULT '';
         """)
         cursor.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_email_unique
@@ -205,6 +208,9 @@ def init_db_schema():
         cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Password" TEXT DEFAULT \'\';')
         cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Role" VARCHAR(30) DEFAULT \'member\';')
         cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Email Verified" INTEGER DEFAULT 0;')
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Privacy Consent Accepted" INTEGER DEFAULT 0;')
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Privacy Consent At" TIMESTAMP DEFAULT NULL;')
+        cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS "Privacy Policy Version" VARCHAR(30) DEFAULT \'\';')
         cursor.execute('ALTER TABLE Users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;')
         cursor.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
