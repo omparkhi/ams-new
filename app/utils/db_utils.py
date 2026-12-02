@@ -184,10 +184,17 @@ def init_db_schema():
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Geofence Enabled" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Office IP" VARCHAR(100) DEFAULT '';
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "IP Verification Enabled" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Account Type" VARCHAR(50) DEFAULT 'single';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Organization Type" VARCHAR(50) DEFAULT 'corporate';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Role" VARCHAR(50) DEFAULT 'company_admin';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Parent Company ID" VARCHAR(100) DEFAULT NULL;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Branch Name" VARCHAR(255) DEFAULT '';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Is First Login" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Email Verified" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent Accepted" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent At" TIMESTAMP DEFAULT NULL;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Policy Version" VARCHAR(30) DEFAULT '';
+            CREATE INDEX IF NOT EXISTS idx_comp_parent ON Companies("Parent Company ID");
         """)
         cursor.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_email_unique
