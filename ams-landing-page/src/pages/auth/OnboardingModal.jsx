@@ -60,6 +60,146 @@ function PurpleNumberInput({ value, min, max, step = 1, onValueChange, required 
   );
 }
 
+function PricingSelectionCard({
+  eyebrow,
+  headline,
+  period,
+  description,
+  buttonText,
+  features,
+  onSelect,
+  disabled = false,
+  selected = false
+}) {
+  return (
+    <div className={`pricing-card onboarding-pricing-card ${selected ? 'is-selected' : ''}`}>
+      <div className="pricing-title-top">
+        <div className="head-title">
+          <p className="body-20-medium">{eyebrow}</p>
+        </div>
+        <div className="price-text">
+          <div className="pricing-card-price">
+            <h2 className="pricing-price-heading">{headline}</h2>
+            {period && <p className="body-18-medium">{period}</p>}
+          </div>
+          <p className="body-text-14">{description}</p>
+        </div>
+      </div>
+
+      <div className="pricing-button-features">
+        <button
+          type="button"
+          data-wf--hero-button--variant="features"
+          className="hero-button w-inline-block onboarding-pricing-btn"
+          disabled={disabled}
+          onClick={onSelect}
+        >
+          <div className="hero-button-content-wrap w-variant-2e2d7156-bf71-2b94-02c0-7d61d44d2e9b">
+            <p className="hero-button-text w-variant-2e2d7156-bf71-2b94-02c0-7d61d44d2e9b">
+              {buttonText}
+            </p>
+          </div>
+        </button>
+
+        <div className="pricing-features-lists">
+          <p className="body-16-medium">What you get</p>
+          <div className="pricing-card-features">
+            {features.map((feat, idx) => (
+              <div key={idx} className="pricing-card-feature-item">
+                <img
+                  width="Auto"
+                  height="Auto"
+                  alt="Feature icon"
+                  src="/images/693f6993aff3e20a61a65006_Vector%20%2812%29.svg"
+                  loading="lazy"
+                  className="icon"
+                />
+                <p className="pricing-card-feature-text">{feat}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const ORG_TYPE_CARDS = [
+  {
+    key: 'college',
+    eyebrow: 'Education & Campuses',
+    headline: 'College',
+    period: '/Campus Hub',
+    description: 'Built for colleges, universities, and multi-department academic campuses.',
+    buttonText: 'Continue as College / Campus →',
+    features: [
+      'Direct Multi-Department Campus Setup',
+      'Dedicated HOD & Branch Admin Portals',
+      '20-Frame Student Face Biometrics',
+      'Campus-Wide Attendance & Excel Reports'
+    ]
+  },
+  {
+    key: 'corporate',
+    eyebrow: 'Businesses & Workplaces',
+    headline: 'Company',
+    period: '/Office Hub',
+    description: 'Built for offices, startups, and multi-branch corporate teams.',
+    buttonText: 'Continue as Company / Office →',
+    features: [
+      'Single Office or Multi-Branch Network',
+      'Daily Shift, Grace & Half-Day Rules',
+      'Office Wi-Fi IP & GPS Geofencing Lock',
+      'Attendance-Linked Monthly Payroll'
+    ]
+  }
+];
+
+const COLLEGE_LAUNCH_CARD = {
+  eyebrow: 'Campus Multi-Branch Network',
+  headline: 'Multi-Branch',
+  period: '/College Hub',
+  description: 'Central Principal / Admin hub connecting all college departments, HODs, and classroom kiosks.',
+  buttonText: 'Launch College Multi-Branch Hub →',
+  features: [
+    'Create Unlimited Departments (CSE, IT, ECE, etc.)',
+    'Assign Separate HOD / Department Logins',
+    'Real-Time Student & Faculty Attendance Tracking',
+    'Dedicated Classroom & Campus Kiosk Links'
+  ]
+};
+
+const COMPANY_STRUCTURE_CARDS = [
+  {
+    accountType: 'single',
+    eyebrow: 'Single Location',
+    headline: '1 Office',
+    period: '/Direct Setup',
+    description: 'One office or workplace with centralized kiosk, shift timings, geofence, and payroll.',
+    buttonText: 'Setup Single Office →',
+    features: [
+      '1 Centralized Biometric Office Kiosk',
+      'Shift Windows, Grace & Half-Day Rules',
+      'Office Wi-Fi IP & GPS Perimeter Lock',
+      'Automated Monthly Salary Calculations'
+    ]
+  },
+  {
+    accountType: 'multi_branch',
+    eyebrow: 'Enterprise Network',
+    headline: 'Multi-Branch',
+    period: '/Headquarters',
+    description: 'Headquarters managing multiple regional offices, branch admins, and live reports.',
+    buttonText: 'Launch Multi-Branch Network →',
+    features: [
+      'Unlimited Regional Offices & Branch Hubs',
+      'Dedicated Branch Manager OTP Portals',
+      'Consolidated Cross-Branch Workforce View',
+      'Master Multi-Branch Excel Exports'
+    ]
+  }
+];
+
 export default function OnboardingModal({ registeredOrg, onComplete }) {
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
@@ -126,15 +266,23 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
   const [branchOtpCooldown, setBranchOtpCooldown] = useState(45);
   const [branchConsentAccepted, setBranchConsentAccepted] = useState(false);
 
-  // Step 0: Organization Structure (persisted across refreshes)
+  // Step 0: Type & Organization Structure (persisted across refreshes)
   const [structureData, setStructureData] = useState(() => {
     try {
       const saved = localStorage.getItem('ams_onboarding_structure');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          account_type: parsed.account_type || org?.account_type || 'single',
+          organization_type: parsed.organization_type || org?.organization_type || 'corporate',
+          step0_stage: parsed.step0_stage === 'structure' ? 'structure' : 'type'
+        };
+      }
     } catch (e) { }
     return {
       account_type: org?.account_type || 'single',
-      organization_type: org?.organization_type || 'corporate'
+      organization_type: org?.organization_type || 'corporate',
+      step0_stage: 'type'
     };
   });
 
@@ -174,6 +322,12 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
 
   // Step 2: Geofencing (persisted in localStorage across refreshes)
   const [geoData, setGeoData] = useState(() => {
+    const initialOrgIsCollege = (
+      user?.organization_type ||
+      user?.details?.['Organization Type'] ||
+      org?.organization_type ||
+      'corporate'
+    ).toLowerCase() === 'college';
     try {
       const saved = localStorage.getItem('ams_onboarding_geo');
       if (saved) return JSON.parse(saved);
@@ -181,7 +335,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
     return {
       latitude: '',
       longitude: '',
-      geofence_radius: 100,
+      geofence_radius: initialOrgIsCollege ? 25 : 100,
       geofence_enabled: true
     };
   });
@@ -245,58 +399,97 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
   }, [org?.kiosk_pin, user?.kiosk_pin]);
 
   // Dynamic header titles
+  const isPricingStage = currentStep === 0 && !isBranchSetup;
+  const resolvedOrgType = (
+    isBranchSetup
+      ? (user?.organization_type || user?.details?.['Organization Type'] || org?.organization_type || 'corporate')
+      : (structureData.organization_type || 'corporate')
+  ).toLowerCase();
+  const isCollegeOrg = resolvedOrgType === 'college';
+  const unitName = org?.branch_name || (isCollegeOrg ? 'your department' : 'your branch');
+
   const stepTitles = [
     isBranchSetup
       ? {
-        title: branchOtpStep === 'otp' ? 'Enter Verification Code' : 'Verify Manager Email',
-        subtitle: `Verify your branch manager email via OTP before setting up ${org?.branch_name || 'your branch'}.`
+        title: branchOtpStep === 'otp'
+          ? 'Enter Verification Code'
+          : (isCollegeOrg ? 'Verify Department Email' : 'Verify Manager Email'),
+        subtitle: isCollegeOrg
+          ? `Verify your HOD / department admin email via OTP before setting up ${unitName}.`
+          : `Verify your branch manager email via OTP before setting up ${unitName}.`
       }
-      : {
-        title: 'Organization Structure',
-        subtitle: 'Choose whether you are setting up a single location or a multi-branch network.'
-      },
+      : structureData.step0_stage === 'type'
+        ? {
+          title: 'Choose Your Organization Type',
+          subtitle: 'Select how you operate so Attendify tailors wording, structure, and workflows for you.'
+        }
+        : isCollegeOrg
+          ? {
+            title: 'College Multi-Branch Setup',
+            subtitle: 'Colleges launch directly with a multi-department campus hub for HODs, faculty, and classrooms.'
+          }
+          : {
+            title: 'Company Setup Structure',
+            subtitle: 'Choose whether you are setting up a single office or a multi-branch corporate network.'
+          },
     {
-      title: 'Configure Working Hours',
-      subtitle: isBranchSetup
-        ? `Set daily shift timings, required hours, and leaves for ${org?.branch_name || 'your branch'}.`
-        : 'Set daily shift timings, minimum required hours, and monthly leaves.'
+      title: isCollegeOrg ? 'Configure Class Timings' : 'Configure Working Hours',
+      subtitle: isCollegeOrg
+        ? `Set daily class start and end timings for ${unitName}.`
+        : (isBranchSetup
+          ? `Set daily shift timings, required hours, and leaves for ${unitName}.`
+          : 'Set daily shift timings, minimum required hours, and monthly leaves.')
     },
     {
-      title: 'Set Office Geofencing',
-      subtitle: 'Prevent clock-ins from home. Ensure employees scan inside your office.'
+      title: isCollegeOrg ? 'Set Campus Geofencing' : 'Set Office Geofencing',
+      subtitle: isCollegeOrg
+        ? `Prevent proxy check-ins from home. Ensure students scan inside ${unitName}.`
+        : 'Prevent clock-ins from home. Ensure employees scan inside your office.'
     },
     {
-      title: 'Office Network & PIN',
-      subtitle: 'Authorize your office Wi-Fi and set your biometric kiosk device PIN.'
+      title: isCollegeOrg ? 'Campus Network & PIN' : 'Office Network & PIN',
+      subtitle: isCollegeOrg
+        ? 'Authorize your college Wi-Fi and set your classroom kiosk device PIN.'
+        : 'Authorize your office Wi-Fi and set your biometric kiosk device PIN.'
     },
     {
-      title: isBranchSetup ? 'Your Branch is Live!' : 'Your Organization is Live!',
+      title: isBranchSetup
+        ? (isCollegeOrg ? 'Your Department is Live!' : 'Your Branch is Live!')
+        : 'Your Organization is Live!',
       subtitle: 'Your contactless attendance kiosk and admin portal are ready.'
     }
   ];
 
   // --------------------------------------------------------------------------
-  // STEP 0: Organization Structure (Single vs Multi-Branch)
+  // STEP 0: Type Selection & Structure Launch
   // --------------------------------------------------------------------------
-  const handleStructureSubmit = async (e) => {
-    e.preventDefault();
+  const handleSelectOrgType = (orgType) => {
+    setError('');
+    updateStructure({
+      organization_type: orgType,
+      account_type: orgType === 'college' ? 'multi_branch' : 'single',
+      step0_stage: 'structure'
+    });
+  };
+
+  const submitStructureChoice = async (selectedAccountType, selectedOrgType) => {
     setError('');
     setSubmitting(true);
 
     try {
-      if (structureData.account_type === 'multi_branch') {
-        // Instant Multi-Branch Account Creation: No shifts, no geofencing, no IP setup needed!
+      const effectiveAccountType = selectedOrgType === 'college' ? 'multi_branch' : selectedAccountType;
+
+      if (effectiveAccountType === 'multi_branch') {
         await api.updateCompanySettings({
           account_type: 'multi_branch',
           role: 'master_admin',
-          organization_type: structureData.organization_type
+          organization_type: selectedOrgType
         });
 
         if (refreshUser) {
           await refreshUser();
         }
 
-        // Clean up onboarding state
         localStorage.removeItem('ams_onboarding_step');
         localStorage.removeItem('ams_onboarding_org');
         localStorage.removeItem('ams_onboarding_structure');
@@ -312,13 +505,17 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
         return;
       }
 
-      // Single Location: Save structure and proceed through standard 4-step wizard
+      // Single Office (Corporate only): Save structure and proceed through wizard
       await api.updateCompanySettings({
         account_type: 'single',
         role: 'company_admin',
-        organization_type: structureData.organization_type
+        organization_type: selectedOrgType
       });
-      localStorage.setItem('ams_onboarding_structure', JSON.stringify(structureData));
+      updateStructure({
+        account_type: 'single',
+        organization_type: selectedOrgType,
+        step0_stage: 'structure'
+      });
       updateStep(1);
     } catch (err) {
       setError(err.message || 'Could not save organization structure.');
@@ -382,8 +579,21 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
   };
 
   // --------------------------------------------------------------------------
-  // STEP 1: Save Shift Settings
+  // STEP 1: Save Shift / Class Timings Settings
   // --------------------------------------------------------------------------
+  const computeDurationHours = (startStr, endStr) => {
+    try {
+      const [sh, sm] = String(startStr || '09:00').split(':').map(Number);
+      const [eh, em] = String(endStr || '18:00').split(':').map(Number);
+      if ([sh, sm, eh, em].some(Number.isNaN)) return '8.0';
+      let mins = (eh * 60 + em) - (sh * 60 + sm);
+      if (mins <= 0) mins += 24 * 60;
+      return (mins / 60).toFixed(1);
+    } catch {
+      return '8.0';
+    }
+  };
+
   const handleShiftSubmit = async (e) => {
     e.preventDefault();
     setError('');
@@ -392,13 +602,15 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
       await api.updateCompanySettings({
         check_in_time: shiftData.check_in_time,
         check_out_time: shiftData.check_out_time,
-        required_hours: shiftData.required_hours,
-        leaves_per_month: shiftData.leaves_per_month
+        required_hours: isCollegeOrg
+          ? computeDurationHours(shiftData.check_in_time, shiftData.check_out_time)
+          : shiftData.required_hours,
+        leaves_per_month: isCollegeOrg ? '0' : shiftData.leaves_per_month
       });
       localStorage.setItem('ams_onboarding_shift', JSON.stringify(shiftData));
       updateStep(2);
     } catch (err) {
-      setError(err.message || 'Could not save shift settings.');
+      setError(err.message || (isCollegeOrg ? 'Could not save class timings.' : 'Could not save shift settings.'));
     } finally {
       setSubmitting(false);
     }
@@ -520,8 +732,16 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
     }
   };
 
+  const isSingleLaunchCard = isPricingStage && structureData.step0_stage === 'structure' && isCollegeOrg;
+
   return (
-    <div className="onboarding-card-container">
+    <div
+      className={`onboarding-card-container ${
+        isPricingStage
+          ? `onboarding-pricing-stage ${isSingleLaunchCard ? 'is-single-card' : 'is-two-cards'}`
+          : ''
+      }`}
+    >
       {/* Modal Inner Header */}
       <div className="onboarding-card-header">
         {currentStep > 0 && currentStep < 4 && (
@@ -566,7 +786,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                   email={branchEmail.trim()}
                   purpose="branch_setup"
                   recipientName={org?.branch_name || user?.username || ''}
-                  submitLabel="Verify Email & Continue to Shifts →"
+                  submitLabel={isCollegeOrg ? 'Verify Email & Continue →' : 'Verify Email & Continue to Shifts →'}
                   initialCooldown={branchOtpCooldown}
                   onVerified={handleBranchEmailVerified}
                   onEditEmail={() => { setBranchOtpStep('email'); setError(''); }}
@@ -577,7 +797,8 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                 <form onSubmit={handleSendBranchEmailOtp} noValidate>
                   <div className="signup-form-group" style={{ marginBottom: '12px' }}>
                     <label className="signup-form-label" htmlFor="branch_manager_email">
-                      Branch Manager Email Address <span className="required-star">*</span>
+                      {isCollegeOrg ? 'Department / HOD Email Address' : 'Branch Manager Email Address'}{' '}
+                      <span className="required-star">*</span>
                     </label>
                     <div className="signup-input-box">
                       <span className="signup-input-icon">
@@ -591,7 +812,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                         type="email"
                         value={branchEmail}
                         onChange={(e) => setBranchEmail(e.target.value)}
-                        placeholder="manager@company.com"
+                        placeholder={isCollegeOrg ? 'hod@college.edu' : 'manager@company.com'}
                         className="signup-text-input"
                         autoComplete="email"
                         autoFocus
@@ -600,13 +821,15 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                     </div>
                   </div>
                   <p style={{ fontSize: '13.5px', color: 'rgba(255, 255, 255, 0.92)', margin: '0 0 12px 0', lineHeight: 1.5, fontWeight: 400 }}>
-                    We will send a 6-digit verification code to verify your email and link it to <strong>{org?.branch_name || org?.company_name || 'this branch'}</strong>.
+                    We will send a 6-digit verification code to verify your email and link it to{' '}
+                    <strong>{org?.branch_name || org?.company_name || (isCollegeOrg ? 'this department' : 'this branch')}</strong>.
                   </p>
                   <PrivacyConsentCheckbox
                     id="branch_privacy_consent"
                     checked={branchConsentAccepted}
                     onChange={setBranchConsentAccepted}
                     mode="branch"
+                    organizationType={resolvedOrgType}
                   />
                   <button
                     type="submit"
@@ -630,71 +853,78 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                   </button>
                 </form>
               )
-            ) : (
-              <form onSubmit={handleStructureSubmit}>
-                <div className="onboarding-structure-grid">
-                  <div
-                    className={`onboarding-structure-card ${structureData.account_type === 'single' ? 'active' : ''}`}
-                    onClick={() => updateStructure({ account_type: 'single' })}
-                    role="button"
-                    tabIndex="0"
-                  >
-                    <div className="onboarding-structure-header">
-                      <div className="onboarding-structure-circle-icon">
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M3 21h18" />
-                          <path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16" />
-                          <path d="M9 9h1" /><path d="M9 13h1" /><path d="M9 17h1" />
-                          <path d="M14 9h1" /><path d="M14 13h1" /><path d="M14 17h1" />
-                        </svg>
-                      </div>
-                      <div className="onboarding-structure-title">Single Location</div>
-                    </div>
-                    <div className="onboarding-structure-desc">
-                      One office, institute, or campus with a direct centralized kiosk and staff roster.
-                    </div>
-                  </div>
-
-                  <div
-                    className={`onboarding-structure-card ${structureData.account_type === 'multi_branch' ? 'active' : ''}`}
-                    onClick={() => updateStructure({ account_type: 'multi_branch' })}
-                    role="button"
-                    tabIndex="0"
-                  >
-                    <div className="onboarding-structure-header">
-                      <div className="onboarding-structure-circle-icon">
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="9" y="3" width="6" height="5" rx="1.5" />
-                          <path d="M12 8v4" />
-                          <path d="M5 12h14" />
-                          <path d="M5 12v3" />
-                          <path d="M19 12v3" />
-                          <rect x="2" y="15" width="6" height="5" rx="1.5" />
-                          <rect x="16" y="15" width="6" height="5" rx="1.5" />
-                        </svg>
-                      </div>
-                      <div className="onboarding-structure-title">Multi-Branch / Campus</div>
-                    </div>
-                    <div className="onboarding-structure-desc">
-                      Headquarters managing multiple regional branches, campuses, or partner internship hubs.
-                    </div>
-                  </div>
-                </div>
-
-                <div className="onboarding-btn-row" style={{ marginTop: '22px' }}>
-                  <button
-                    type="submit"
+            ) : structureData.step0_stage === 'type' ? (
+              <div className="onboarding-pricing-grid two-col">
+                {ORG_TYPE_CARDS.map((card) => (
+                  <PricingSelectionCard
+                    key={card.key}
+                    eyebrow={card.eyebrow}
+                    headline={card.headline}
+                    period={card.period}
+                    description={card.description}
+                    buttonText={card.buttonText}
+                    features={card.features}
                     disabled={submitting}
-                    className="onboarding-next-btn"
+                    selected={structureData.organization_type === card.key}
+                    onSelect={() => handleSelectOrgType(card.key)}
+                  />
+                ))}
+              </div>
+            ) : isCollegeOrg ? (
+              <div className="onboarding-pricing-single-wrap">
+                <PricingSelectionCard
+                  eyebrow={COLLEGE_LAUNCH_CARD.eyebrow}
+                  headline={COLLEGE_LAUNCH_CARD.headline}
+                  period={COLLEGE_LAUNCH_CARD.period}
+                  description={COLLEGE_LAUNCH_CARD.description}
+                  buttonText={submitting ? 'Launching College Hub...' : COLLEGE_LAUNCH_CARD.buttonText}
+                  features={COLLEGE_LAUNCH_CARD.features}
+                  disabled={submitting}
+                  selected={true}
+                  onSelect={() => submitStructureChoice('multi_branch', 'college')}
+                />
+                <button
+                  type="button"
+                  className="onboarding-stage-back-btn"
+                  disabled={submitting}
+                  onClick={() => { setError(''); updateStructure({ step0_stage: 'type' }); }}
+                >
+                  ← Change Organization Type
+                </button>
+              </div>
+            ) : (
+              <div>
+                <div className="onboarding-pricing-grid two-col">
+                  {COMPANY_STRUCTURE_CARDS.map((card) => (
+                    <PricingSelectionCard
+                      key={card.accountType}
+                      eyebrow={card.eyebrow}
+                      headline={card.headline}
+                      period={card.period}
+                      description={card.description}
+                      buttonText={
+                        submitting && structureData.account_type === card.accountType
+                          ? (card.accountType === 'multi_branch' ? 'Launching Network...' : 'Saving Setup...')
+                          : card.buttonText
+                      }
+                      features={card.features}
+                      disabled={submitting}
+                      selected={structureData.account_type === card.accountType}
+                      onSelect={() => submitStructureChoice(card.accountType, 'corporate')}
+                    />
+                  ))}
+                </div>
+                <div className="onboarding-stage-footer">
+                  <button
+                    type="button"
+                    className="onboarding-stage-back-btn"
+                    disabled={submitting}
+                    onClick={() => { setError(''); updateStructure({ step0_stage: 'type' }); }}
                   >
-                    {submitting
-                      ? 'Setting Up Network...'
-                      : structureData.account_type === 'multi_branch'
-                        ? 'Launch Multi-Branch Network →'
-                        : 'Next: Shift Setup →'}
+                    ← Change Organization Type
                   </button>
                 </div>
-              </form>
+              </div>
             )}
           </div>
 
@@ -705,7 +935,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
             <form onSubmit={handleShiftSubmit}>
               <div className="onboarding-grid-2">
                 <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">Shift Start Time</label>
+                  <label className="onboarding-form-label">{isCollegeOrg ? 'Class Start Time' : 'Shift Start Time'}</label>
                   <div className="onboarding-input-box">
                     <input
                       type="time"
@@ -717,7 +947,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                   </div>
                 </div>
                 <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">Shift End Time</label>
+                  <label className="onboarding-form-label">{isCollegeOrg ? 'Class End Time' : 'Shift End Time'}</label>
                   <div className="onboarding-input-box">
                     <input
                       type="time"
@@ -730,29 +960,31 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                 </div>
               </div>
 
-              <div className="onboarding-grid-2">
-                <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">Required Hours / Day</label>
-                  <PurpleNumberInput
-                    step="0.5"
-                    min="1"
-                    max="24"
-                    value={shiftData.required_hours}
-                    onValueChange={(val) => updateShift({ required_hours: val })}
-                    required
-                  />
+              {!isCollegeOrg && (
+                <div className="onboarding-grid-2">
+                  <div className="onboarding-form-group">
+                    <label className="onboarding-form-label">Required Hours / Day</label>
+                    <PurpleNumberInput
+                      step="0.5"
+                      min="1"
+                      max="24"
+                      value={shiftData.required_hours}
+                      onValueChange={(val) => updateShift({ required_hours: val })}
+                      required
+                    />
+                  </div>
+                  <div className="onboarding-form-group">
+                    <label className="onboarding-form-label">Paid Leaves / Month</label>
+                    <PurpleNumberInput
+                      min="0"
+                      max="31"
+                      value={shiftData.leaves_per_month}
+                      onValueChange={(val) => updateShift({ leaves_per_month: val })}
+                      required
+                    />
+                  </div>
                 </div>
-                <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">Paid Leaves / Month</label>
-                  <PurpleNumberInput
-                    min="0"
-                    max="31"
-                    value={shiftData.leaves_per_month}
-                    onValueChange={(val) => updateShift({ leaves_per_month: val })}
-                    required
-                  />
-                </div>
-              </div>
+              )}
 
               <div className="onboarding-btn-row">
                 {!isBranchSetup && (
@@ -769,7 +1001,9 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                   disabled={submitting}
                   className="onboarding-next-btn"
                 >
-                  {submitting ? 'Saving Shifts...' : 'Next: Geofencing →'}
+                  {submitting
+                    ? 'Saving Timings...'
+                    : (isCollegeOrg ? 'Next: Campus Geofencing →' : 'Next: Geofencing →')}
                 </button>
               </div>
             </form>
@@ -781,14 +1015,24 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
           <div className="onboarding-slide" aria-hidden={currentStep !== 2}>
             <form onSubmit={(e) => handleGeoSubmit(e, false)}>
               <div className="onboarding-form-group">
-                <label className="onboarding-form-label">Allowed Perimeter Radius</label>
+                <label className="onboarding-form-label">
+                  {isCollegeOrg ? 'Allowed Classroom / Wing Radius' : 'Allowed Perimeter Radius'}
+                </label>
                 <div className="onboarding-radius-group">
-                  {[
-                    { val: 50, label: '50m' },
-                    { val: 100, label: '100m' },
-                    { val: 250, label: '250m' },
-                    { val: 500, label: '500m' }
-                  ].map((item) => (
+                  {(isCollegeOrg
+                    ? [
+                      { val: 15, label: '15m' },
+                      { val: 25, label: '25m' },
+                      { val: 50, label: '50m' },
+                      { val: 100, label: '100m' }
+                    ]
+                    : [
+                      { val: 50, label: '50m' },
+                      { val: 100, label: '100m' },
+                      { val: 250, label: '250m' },
+                      { val: 500, label: '500m' }
+                    ]
+                  ).map((item) => (
                     <button
                       key={item.val}
                       type="button"
@@ -799,6 +1043,11 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                     </button>
                   ))}
                 </div>
+                {isCollegeOrg && (
+                  <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: 'rgba(255, 255, 255, 0.8)', lineHeight: 1.4 }}>
+                    Tip: 25m–50m works best for classrooms. Indoor GPS can drift ±15–30m inside buildings; pair with Campus Wi-Fi IP in the next step for room-level accuracy.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -822,7 +1071,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                         <line x1="12" y1="6" x2="12" y2="2"></line>
                         <line x1="12" y1="22" x2="12" y2="18"></line>
                       </svg>
-                      <span>Detect Current Office Location</span>
+                      <span>{isCollegeOrg ? 'Detect Current Campus Location' : 'Detect Current Office Location'}</span>
                     </>
                   )}
                 </button>
@@ -836,7 +1085,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
 
               <div className="onboarding-grid-2">
                 <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">Office Latitude</label>
+                  <label className="onboarding-form-label">{isCollegeOrg ? 'Campus Latitude' : 'Office Latitude'}</label>
                   <div className="onboarding-input-box">
                     <input
                       type="text"
@@ -848,7 +1097,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                   </div>
                 </div>
                 <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">Office Longitude</label>
+                  <label className="onboarding-form-label">{isCollegeOrg ? 'Campus Longitude' : 'Office Longitude'}</label>
                   <div className="onboarding-input-box">
                     <input
                       type="text"
@@ -885,7 +1134,9 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                   disabled={submitting}
                   className="onboarding-next-btn"
                 >
-                  {submitting ? 'Saving Location...' : 'Next: Office Network & PIN →'}
+                  {submitting
+                    ? 'Saving Location...'
+                    : (isCollegeOrg ? 'Next: Campus Network & PIN →' : 'Next: Office Network & PIN →')}
                 </button>
               </div>
             </form>
@@ -918,7 +1169,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
               )}
 
               <div className="onboarding-form-group">
-                <label className="onboarding-form-label">Authorized Office IP Address</label>
+                <label className="onboarding-form-label">{isCollegeOrg ? 'Authorized Campus IP Address' : 'Authorized Office IP Address'}</label>
                 <div className="onboarding-input-box">
                   <input
                     type="text"
@@ -997,14 +1248,16 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
               </h3>
               <p className="onboarding-launch-desc">
                 {isBranchSetup
-                  ? `Welcome to ${org?.company_name || 'your network'}. Your branch shift rules, geofencing, and biometric kiosk are fully active.`
+                  ? (isCollegeOrg
+                    ? `Welcome to ${org?.company_name || 'your campus'}. Your department rules, geofencing, and classroom kiosk are fully active.`
+                    : `Welcome to ${org?.company_name || 'your network'}. Your branch shift rules, geofencing, and biometric kiosk are fully active.`)
                   : 'Your workspace, geofencing, and shift rules are fully active. Your team can start clocking in immediately.'}
               </p>
 
               {/* Kiosk URL Box */}
               <div className="onboarding-kiosk-box">
                 <div className="onboarding-kiosk-box-title">
-                  Your Dedicated Front-Desk Kiosk Terminal Link:
+                  {isCollegeOrg ? 'Your Dedicated Department Kiosk Portal Link:' : 'Your Dedicated Front-Desk Kiosk Terminal Link:'}
                 </div>
                 <div className="onboarding-kiosk-url-row">
                   <span className="onboarding-kiosk-url-text">{kioskUrl}</span>

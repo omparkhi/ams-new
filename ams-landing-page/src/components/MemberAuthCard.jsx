@@ -505,6 +505,7 @@ export default function MemberAuthCard({
             checked={memberConsentAccepted}
             onChange={setMemberConsentAccepted}
             mode="member"
+            organizationType={verifiedOrg?.organization_type || kioskOrg?.organization_type || 'corporate'}
           />
 
           <button type="submit" disabled={submitting} className="signup-submit-btn">

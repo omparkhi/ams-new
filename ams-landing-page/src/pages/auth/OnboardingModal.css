@@ -737,3 +737,137 @@
   color: rgba(255, 255, 255, 0.8);
   line-height: 1.45;
 }
+
+/* ==========================================================================
+   Step 0 Pricing-V1 Style Cards (Organization Type & Multi-Branch Launch)
+   ========================================================================== */
+.onboarding-card-container.onboarding-pricing-stage {
+  background: transparent;
+  border: none;
+  padding: 12px 4px 16px;
+}
+
+.onboarding-card-container.onboarding-pricing-stage.is-two-cards {
+  max-width: 820px;
+}
+
+.onboarding-card-container.onboarding-pricing-stage.is-single-card {
+  max-width: 440px;
+}
+
+.onboarding-card-container.onboarding-pricing-stage .onboarding-card-header {
+  margin-bottom: 22px;
+}
+
+.onboarding-card-container.onboarding-pricing-stage .onboarding-card-subtitle {
+  margin: 8px auto 0;
+  max-width: 620px;
+}
+
+.onboarding-pricing-grid.two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  align-items: stretch;
+}
+
+.onboarding-pricing-single-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.onboarding-pricing-card {
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.16);
+  border: 2px solid transparent;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  justify-content: space-between;
+  box-sizing: border-box;
+}
+
+.onboarding-pricing-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 24px 52px rgba(15, 23, 42, 0.2);
+}
+
+.onboarding-pricing-card.is-selected {
+  border-color: rgba(255, 255, 255, 0.9);
+}
+
+.onboarding-pricing-card .pricing-button-features {
+  flex: 1;
+  justify-content: space-between;
+  padding: 12px 12px 24px;
+}
+
+.onboarding-pricing-card .pricing-price-heading {
+  font-size: 36px;
+  line-height: 1.1;
+}
+
+.onboarding-pricing-btn {
+  display: block;
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.onboarding-pricing-btn:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.onboarding-pricing-btn .hero-button-content-wrap {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.onboarding-pricing-btn .hero-button-text {
+  margin: 0;
+}
+
+.onboarding-stage-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+
+.onboarding-stage-back-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #FFFFFF;
+  border-radius: 999px;
+  padding: 8px 18px;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+
+.onboarding-stage-back-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.24);
+  transform: translateY(-1px);
+}
+
+.onboarding-stage-back-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 740px) {
+  .onboarding-pricing-grid.two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .onboarding-card-container.onboarding-pricing-stage.is-two-cards,
+  .onboarding-card-container.onboarding-pricing-stage.is-single-card {
+    max-width: 100%;
+  }
+
+  .onboarding-pricing-card .pricing-price-heading {
+    font-size: 30px;
+  }
+}

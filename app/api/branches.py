@@ -180,14 +180,15 @@ def create_branch(current_user):
         if cursor.fetchone():
             return jsonify({'error': f'Username "{username}" is already taken. Please choose another username.'}), 409
 
-        # Fetch Master Company Name and Base Slug
-        cursor.execute('SELECT "Company Name", "Slug" FROM Companies WHERE "Company ID" = ?', (master_company_id,))
+        # Fetch Master Company Name, Base Slug, and Organization Type
+        cursor.execute('SELECT "Company Name", "Slug", "Organization Type" FROM Companies WHERE "Company ID" = ?', (master_company_id,))
         master_row = cursor.fetchone()
         if not master_row:
             return jsonify({'error': 'Master organization not found.'}), 404
 
         master_name = master_row['Company Name']
         master_slug = master_row['Slug'] or 'org'
+        master_org_type = (master_row.get('Organization Type') or 'corporate').strip().lower()
 
         # Generate unique Branch Company ID
         clean_branch_tag = re.sub(r'[^a-zA-Z0-9]+', '_', branch_name).strip('_')[:20]
@@ -236,7 +237,7 @@ def create_branch(current_user):
             slug, kiosk_pin, None, None,
             100, 0, '',
             0, master_company_id,
-            'single', 'corporate', 'branch_admin', 1
+            'single', master_org_type, 'branch_admin', 1
         ))
 
         # Dynamically create attendance table for branch

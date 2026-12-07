@@ -14,6 +14,20 @@ def admin_only(f):
     def decorated(current_user, *args, **kwargs):
         if current_user.get('role') in ('kiosk', 'member'):
             return jsonify({'error': 'Access Denied: Confidential payroll data is restricted to company administrators.'}), 403
+        company_id = current_user.get('company_id')
+        if current_user.get('organization_type') == 'college':
+            return jsonify({'error': 'Payroll module is disabled for College / Campus accounts.'}), 403
+        if company_id:
+            chk_conn = get_db_connection()
+            if chk_conn:
+                try:
+                    chk_cur = chk_conn.cursor()
+                    chk_cur.execute('SELECT "Organization Type" FROM Companies WHERE "Company ID" = ?', (company_id,))
+                    row = chk_cur.fetchone()
+                    if row and str(row.get('Organization Type') or '').strip().lower() == 'college':
+                        return jsonify({'error': 'Payroll module is disabled for College / Campus accounts.'}), 403
+                finally:
+                    chk_conn.close()
         return f(current_user, *args, **kwargs)
     return decorated
 

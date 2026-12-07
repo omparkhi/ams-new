@@ -59,45 +59,75 @@ def kiosk_scan(current_user):
         if comp_conn:
             try:
                 c_cursor = comp_conn.cursor()
-                c_cursor.execute('SELECT "Latitude", "Longitude", "Geofence Radius", "Geofence Enabled", "Office IP", "IP Verification Enabled" FROM Companies WHERE "Company ID" = ?', (company_id,))
+                c_cursor.execute(
+                    'SELECT "Latitude", "Longitude", "Geofence Radius", "Geofence Enabled", "Office IP", "IP Verification Enabled", "Organization Type", "Parent Company ID" FROM Companies WHERE "Company ID" = ?',
+                    (company_id,)
+                )
                 c_cfg = c_cursor.fetchone()
+                if c_cfg and c_cfg.get('Parent Company ID') and (c_cfg.get('Organization Type') or '').lower() != 'college':
+                    c_cursor.execute('SELECT "Organization Type" FROM Companies WHERE "Company ID" = ?', (c_cfg.get('Parent Company ID'),))
+                    p_row = c_cursor.fetchone()
+                    if p_row and p_row.get('Organization Type'):
+                        c_cfg['Organization Type'] = p_row.get('Organization Type')
             finally:
                 comp_conn.close()
 
+        is_college = bool(c_cfg and str(c_cfg.get('Organization Type') or '').strip().lower() == 'college')
         geofence_enabled = c_cfg.get('geofence_enabled') if c_cfg else 0
         comp_lat = c_cfg.get('latitude') if c_cfg else None
         comp_lon = c_cfg.get('longitude') if c_cfg else None
-        geofence_radius = int(c_cfg.get('geofence_radius') or 100) if c_cfg else 100
+        geofence_radius = int(c_cfg.get('geofence_radius') or (25 if is_college else 100)) if c_cfg else 100
 
         ip_enabled = c_cfg.get('ip_verification_enabled') if c_cfg else 0
         office_ip = (c_cfg.get('office_ip') or '').strip() if c_cfg else ''
 
         distance_meters = None
         location_status = 'Verified'
+        is_admin_kiosk = current_user.get('role') in ('company_admin', 'branch_admin', 'master_admin')
 
-        # Enforcement 1: Geofencing
+        # Enforcement 1: Geofencing (strict for member/kiosk; laptop-safe fallback for Admin Desk Kiosk)
         if geofence_enabled in [1, True, '1', 'true', 'True'] and comp_lat is not None and comp_lon is not None:
             if emp_lat is None or emp_lon is None or str(emp_lat).strip() == '' or str(emp_lon).strip() == '':
-                return jsonify({
-                    'status': 'location_required',
-                    'error': 'Location permission required. Please enable GPS on this device to verify in-office presence.'
-                }), 400
-
-            distance_meters = calculate_haversine_distance(emp_lat, emp_lon, comp_lat, comp_lon)
-            if distance_meters == -1:
-                return jsonify({
-                    'status': 'location_error',
-                    'error': 'Could not calculate GPS distance from office. Please retry with a clear GPS signal.'
-                }), 400
-
-            if distance_meters > geofence_radius:
-                dist_str = f"{round(distance_meters / 1000.0, 1)} km" if distance_meters >= 1000 else f"{distance_meters} meters"
-                return jsonify({
-                    'status': 'outside_geofence',
-                    'error': f'Attendance Rejected: You are outside registered office premises (Current distance: {dist_str}, Allowed: {geofence_radius}m).'
-                }), 403
-
-            location_status = f'In-Office ({distance_meters}m)'
+                if is_admin_kiosk:
+                    location_status = 'Admin Desk Kiosk'
+                else:
+                    return jsonify({
+                        'status': 'location_required',
+                        'error': (
+                            'Location permission required. Please enable GPS on this device to verify classroom/campus presence.'
+                            if is_college else
+                            'Location permission required. Please enable GPS on this device to verify in-office presence.'
+                        )
+                    }), 400
+            else:
+                distance_meters = calculate_haversine_distance(emp_lat, emp_lon, comp_lat, comp_lon)
+                if distance_meters == -1:
+                    if is_admin_kiosk:
+                        location_status = 'Admin Desk Kiosk'
+                    else:
+                        return jsonify({
+                            'status': 'location_error',
+                            'error': (
+                                'Could not calculate GPS distance from campus. Please retry with a clear GPS signal.'
+                                if is_college else
+                                'Could not calculate GPS distance from office. Please retry with a clear GPS signal.'
+                            )
+                        }), 400
+                elif distance_meters > geofence_radius:
+                    if is_admin_kiosk:
+                        location_status = f'Admin Desk Kiosk ({distance_meters}m)'
+                    else:
+                        dist_str = f"{round(distance_meters / 1000.0, 1)} km" if distance_meters >= 1000 else f"{distance_meters} meters"
+                        return jsonify({
+                            'status': 'outside_geofence',
+                            'error': (
+                                f'Attendance Rejected: You are outside registered classroom / campus premises (Current distance: {dist_str}, Allowed: {geofence_radius}m).'
+                                if is_college else
+                                f'Attendance Rejected: You are outside registered office premises (Current distance: {dist_str}, Allowed: {geofence_radius}m).'
+                            )
+                        }), 403
+                else:
+                    location_status = f'In Classroom ({distance_meters}m)' if is_college else f'In-Office ({distance_meters}m)'
 
         # Enforcement 2: IP Network Verification
         if ip_enabled in [1, True, '1', 'true', 'True'] and office_ip:
@@ -287,9 +317,10 @@ def get_kiosk_org_info(slug):
         return jsonify({'error': 'Database unavailable.'}), 500
 
     try:
+        from .auth import _resolve_org_type
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT "Company ID", "Company Name", "Branch Name", "Slug", "Check In Time", "Check Out Time", "Required Hours" '
+            'SELECT "Company ID", "Company Name", "Branch Name", "Slug", "Organization Type", "Parent Company ID", "Check In Time", "Check Out Time", "Required Hours" '
             'FROM Companies WHERE LOWER("Slug") = LOWER(?) OR LOWER("Company ID") = LOWER(?) LIMIT 1',
             (clean_slug, clean_slug)
         )
@@ -297,12 +328,15 @@ def get_kiosk_org_info(slug):
         if not row:
             return jsonify({'error': f'Organization "{slug}" not found. Please verify the URL.'}), 404
 
+        org_type = _resolve_org_type(cursor, row.get('Organization Type'), row.get('Parent Company ID'))
+
         return jsonify({
             'success': True,
             'company_id': row['Company ID'],
             'company_name': row['Company Name'],
             'branch_name': row['Branch Name'] or '',
             'slug': row['Slug'] or clean_slug,
+            'organization_type': org_type,
             'check_in_time': format_time_ist(row['Check In Time'] or '09:00:00', include_seconds=False),
             'check_out_time': format_time_ist(row['Check Out Time'] or '18:00:00', include_seconds=False),
             'required_hours': row['Required Hours'] or '8.0'

@@ -78,6 +78,7 @@ export default function Signup() {
         company_id: user.company_id || prev.company_id,
         company_name: user.company_name || prev.company_name,
         branch_name: user.branch_name || prev.branch_name || '',
+        organization_type: user.organization_type || user.details?.['Organization Type'] || prev.organization_type || 'corporate',
         username: user.username || prev.username,
         slug: user.slug || user.details?.Slug || user.details?.slug || prev.slug,
         kiosk_pin: user.kiosk_pin || user.details?.['Kiosk PIN'] || user.details?.kiosk_pin || prev.kiosk_pin,
@@ -319,7 +320,7 @@ export default function Signup() {
               <form onSubmit={handleRegisterSubmit} noValidate>
               <div className="signup-form-group">
                 <label className="signup-form-label" htmlFor="company_name">
-                  Organization / Company Name <span className="required-star">*</span>
+                  Organization / College Name <span className="required-star">*</span>
                 </label>
                 <div className="signup-input-box">
                   <span className="signup-input-icon">
@@ -336,7 +337,7 @@ export default function Signup() {
                     id="company_name"
                     value={accountData.company_name}
                     onChange={(e) => setAccountData({ ...accountData, company_name: e.target.value })}
-                    placeholder="e.g. Acme Corp, TechNova Inc."
+                    placeholder="e.g. St. Xavier's College or Acme Corp"
                     className="signup-text-input"
                     autoFocus
                     required
@@ -370,7 +371,7 @@ export default function Signup() {
 
                 <div className="signup-form-group">
                   <label className="signup-form-label" htmlFor="email">
-                    Work Email <span className="required-star">*</span>
+                    Official / Work Email <span className="required-star">*</span>
                   </label>
                   <div className="signup-input-box">
                     <span className="signup-input-icon">
@@ -384,7 +385,7 @@ export default function Signup() {
                       id="email"
                       value={accountData.email}
                       onChange={(e) => setAccountData({ ...accountData, email: e.target.value })}
-                      placeholder="admin@company.com"
+                      placeholder="admin@organization.edu"
                       className="signup-text-input"
                       required
                     />

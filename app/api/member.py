@@ -15,7 +15,7 @@ from app.utils.attendance_utils import (
     format_time_ist,
     TEMP_CHECKIN_IMAGES_DIR
 )
-from .auth import token_required
+from .auth import token_required, _resolve_org_type
 from . import api_bp
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ def get_member_dashboard(current_user):
         'company_name': current_user.get('company_name', ''),
         'branch_name': current_user.get('branch_name', ''),
         'slug': current_user.get('slug', ''),
+        'organization_type': current_user.get('organization_type', 'corporate'),
         'check_in_time': '09:00 AM',
         'check_out_time': '06:00 PM',
         'required_hours': '8.0',
@@ -70,16 +71,23 @@ def get_member_dashboard(current_user):
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT "Company Name", "Branch Name", "Slug",
+                       "Organization Type", "Parent Company ID",
                        "Check In Time", "Check Out Time", "Required Hours",
                        "Leaves Per Month", "Geofence Enabled", "IP Verification Enabled"
                 FROM Companies WHERE "Company ID" = ?
             """, (company_id,))
             crow = cursor.fetchone()
             if crow:
+                resolved_org_type = _resolve_org_type(
+                    cursor,
+                    crow.get('Organization Type'),
+                    crow.get('Parent Company ID')
+                )
                 company_meta.update({
                     'company_name': crow['Company Name'] or company_meta['company_name'],
                     'branch_name': crow['Branch Name'] or '',
                     'slug': crow['Slug'] or company_meta['slug'],
+                    'organization_type': resolved_org_type,
                     'check_in_time': format_time_ist(crow['Check In Time'] or '09:00:00', include_seconds=False),
                     'check_out_time': format_time_ist(crow['Check Out Time'] or '18:00:00', include_seconds=False),
                     'required_hours': crow['Required Hours'] or '8.0',
@@ -302,6 +310,11 @@ def get_member_payslips(current_user):
 
     try:
         cursor = conn.cursor()
+        cursor.execute('SELECT "Organization Type", "Parent Company ID" FROM Companies WHERE "Company ID" = ?', (company_id,))
+        org_row = cursor.fetchone()
+        if org_row and _resolve_org_type(cursor, org_row.get('Organization Type'), org_row.get('Parent Company ID')) == 'college':
+            return jsonify({'payslips': [], 'total': 0, 'disabled_for_college': True}), 200
+
         cursor.execute("""
             SELECT p.id, p.month, p.year, p.working_days, p.present_days,
                    p.half_days, p.absent_days, p.base_salary, p.hra, p.allowances,

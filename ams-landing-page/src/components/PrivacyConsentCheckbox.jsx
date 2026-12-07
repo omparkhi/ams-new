@@ -10,22 +10,25 @@ export default function PrivacyConsentCheckbox({
   checked,
   onChange,
   mode = 'organization', // 'organization' | 'member' | 'branch'
+  organizationType = 'corporate', // 'corporate' | 'college'
 }) {
+  const isCollege = String(organizationType || '').toLowerCase() === 'college';
+
   const renderNoticeText = () => {
     if (mode === 'member') {
       return (
         <>
           I consent to Attendify collecting and processing my email,{' '}
           <strong>128-d facial biometric vectors</strong>, and attendance logs solely for
-          attendance &amp; payroll verification as per the{' '}
+          {isCollege ? ' classroom attendance verification' : ' attendance & payroll verification'} as per the{' '}
         </>
       );
     }
     if (mode === 'branch') {
       return (
         <>
-          I consent to Attendify processing my verified email and branch administration
-          records as per the{' '}
+          I consent to Attendify processing my verified email and{' '}
+          {isCollege ? 'department administration' : 'branch administration'} records as per the{' '}
         </>
       );
     }

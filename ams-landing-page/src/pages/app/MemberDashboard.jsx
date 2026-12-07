@@ -8,6 +8,7 @@ import {
   PayrollWalletIcon
 } from '../../components/CustomNavIcons';
 import { formatTimeIST, getLiveTimeIST } from '../../utils/timeUtils';
+import { getCurrentCoordinates } from '../../utils/geoUtils';
 import SidebarBrandHeader from '../../components/SidebarBrandHeader';
 import SidebarProfileMenu from '../../components/SidebarProfileMenu';
 import '../../styles/ams-modern.css';
@@ -65,12 +66,16 @@ export default function MemberDashboard() {
 
   const loadMemberData = async (m = selectedMonth, y = selectedYear) => {
     try {
+      const userIsCollege = (user?.organization_type || '').toLowerCase() === 'college';
       const [dashRes, slipRes] = await Promise.all([
         api.getMemberDashboard({ month: m, year: y }),
-        api.getMemberPayslips().catch(() => ({ payslips: [] }))
+        userIsCollege
+          ? Promise.resolve({ payslips: [] })
+          : api.getMemberPayslips().catch(() => ({ payslips: [] }))
       ]);
       setDashData(dashRes);
-      setPayslips(slipRes?.payslips || []);
+      const effectiveIsCollege = (dashRes?.organization?.organization_type || user?.organization_type || '').toLowerCase() === 'college';
+      setPayslips(effectiveIsCollege ? [] : (slipRes?.payslips || []));
     } catch (err) {
       console.error('Failed to load member dashboard:', err);
     } finally {
@@ -116,18 +121,6 @@ export default function MemberDashboard() {
     }
   }, [attendancePopup]);
 
-  const getCoordinates = () => new Promise((resolve) => {
-    if (!navigator.geolocation) {
-      resolve({ latitude: null, longitude: null });
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-      () => resolve({ latitude: null, longitude: null }),
-      { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
-    );
-  });
-
   const handleMarkAttendance = async () => {
     if (!videoRef.current || !canvasRef.current || !streamActive) return;
     setIsProcessing(true);
@@ -141,7 +134,7 @@ export default function MemberDashboard() {
       canvas.height = video.videoHeight || 480;
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
       const imageData = canvas.toDataURL('image/jpeg', 0.88);
-      const coords = await getCoordinates();
+      const coords = await getCurrentCoordinates();
 
       const res = await api.request('/kiosk/scan', {
         method: 'POST',
@@ -189,9 +182,19 @@ export default function MemberDashboard() {
   const memberName = dashData?.member?.name || user?.user_name || user?.username || 'Member';
   const memberEmail = dashData?.member?.email || user?.email || '';
   const orgInfo = dashData?.organization || {};
+  const isCollege = (orgInfo?.organization_type || user?.organization_type || 'corporate').toLowerCase() === 'college';
   const todayInfo = dashData?.today || {};
   const monthly = dashData?.monthly_summary || {};
   const records = dashData?.records || [];
+  const attendancePct = monthly.working_days > 0
+    ? Math.min(100, Math.round(((monthly.effective_days ?? 0) / monthly.working_days) * 100))
+    : 0;
+
+  useEffect(() => {
+    if (isCollege && activeTab === 'payslips') {
+      setActiveTab('overview');
+    }
+  }, [isCollege, activeTab]);
 
   return (
     <div className="modern-layout">
@@ -236,14 +239,16 @@ export default function MemberDashboard() {
             <span className="nav-label">My Attendance</span>
           </button>
 
-          <button
-            className={`nav-item ${activeTab === 'payslips' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('payslips'); setMobileMenuOpen(false); }}
-            title="Payslip"
-          >
-            <PayrollWalletIcon size={20} />
-            <span className="nav-label">Payslip</span>
-          </button>
+          {!isCollege && (
+            <button
+              className={`nav-item ${activeTab === 'payslips' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('payslips'); setMobileMenuOpen(false); }}
+              title="Payslip"
+            >
+              <PayrollWalletIcon size={20} />
+              <span className="nav-label">Payslip</span>
+            </button>
+          )}
         </nav>
 
         <div className="sidebar-footer">
@@ -268,10 +273,10 @@ export default function MemberDashboard() {
               </svg>
             </button>
             <h1 className="topbar-title">
-              {activeTab === 'overview' && 'My Overview'}
-              {activeTab === 'mark-attendance' && 'Mark Biometric Attendance'}
+              {activeTab === 'overview' && (isCollege ? 'Student Overview' : 'My Overview')}
+              {activeTab === 'mark-attendance' && (isCollege ? 'Mark Class Attendance' : 'Mark Biometric Attendance')}
               {activeTab === 'attendance' && 'My Attendance History'}
-              {activeTab === 'payslips' && 'My Approved Payslips'}
+              {activeTab === 'payslips' && !isCollege && 'My Approved Payslips'}
             </h1>
           </div>
 
@@ -294,13 +299,13 @@ export default function MemberDashboard() {
                   ================================================================ */}
               {activeTab === 'overview' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                  {/* Welcome / Shift Banner */}
+                  {/* Welcome / Class & Shift Banner */}
                   <div className="mb-hub-header">
                     <div className="mb-hub-header-left">
                       <h2>Welcome, {memberName}</h2>
                       <p>
                         {orgInfo.company_name || user?.company_name}
-                        {orgInfo.branch_name ? ` • ${orgInfo.branch_name}` : ''} • Shift: {orgInfo.check_in_time || '09:00 AM'} – {orgInfo.check_out_time || '06:00 PM'}
+                        {orgInfo.branch_name ? ` • ${orgInfo.branch_name}` : ''} • {isCollege ? 'Class' : 'Shift'}: {orgInfo.check_in_time || '09:00 AM'} – {orgInfo.check_out_time || '06:00 PM'}
                       </p>
                     </div>
                     <button
@@ -313,7 +318,7 @@ export default function MemberDashboard() {
                     </button>
                   </div>
 
-                  {/* Personal KPI Grid (Clean Payroll Style) */}
+                  {/* Personal KPI Grid */}
                   <div className="payroll-kpi-grid">
                     <div className="payroll-kpi-card">
                       <div className="payroll-kpi-info">
@@ -322,7 +327,9 @@ export default function MemberDashboard() {
                           {todayInfo.checkin ? (todayInfo.checkout ? 'Completed' : 'Checked In') : 'Not Checked In'}
                         </span>
                         <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                          {todayInfo.checkin ? `In: ${todayInfo.checkin}${todayInfo.checkout ? ` • Out: ${todayInfo.checkout}` : ''}` : 'Punch pending for today'}
+                          {todayInfo.checkin
+                            ? `In: ${todayInfo.checkin}${todayInfo.checkout ? ` • Out: ${todayInfo.checkout}` : ''}`
+                            : (isCollege ? 'Class check-in pending today' : 'Punch pending for today')}
                         </span>
                       </div>
                     </div>
@@ -332,7 +339,9 @@ export default function MemberDashboard() {
                         <span className="payroll-kpi-label">Today's Hours</span>
                         <span className="payroll-kpi-val">{todayInfo.hours || '0'} hrs</span>
                         <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                          Target: {orgInfo.required_hours || '8.0'} hrs/day
+                          {isCollege
+                            ? `Class: ${orgInfo.check_in_time || '09:00 AM'} – ${orgInfo.check_out_time || '05:00 PM'}`
+                            : `Target: ${orgInfo.required_hours || '8.0'} hrs/day`}
                         </span>
                       </div>
                     </div>
@@ -349,15 +358,27 @@ export default function MemberDashboard() {
                       </div>
                     </div>
 
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">Approved Payslips</span>
-                        <span className="payroll-kpi-val">{payslips.length}</span>
-                        <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                          {payslips.length > 0 ? `Latest: ${MONTHS[(payslips[0].month || 1) - 1]} ${payslips[0].year}` : 'Awaiting payroll run'}
-                        </span>
+                    {isCollege ? (
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Attendance Rate</span>
+                          <span className="payroll-kpi-val">{attendancePct}%</span>
+                          <span style={{ fontSize: '0.78rem', color: attendancePct >= 75 ? '#16A34A' : '#64748B' }}>
+                            {attendancePct >= 75 ? 'Meets 75% college criteria' : 'Min. 75% criteria required'}
+                          </span>
+                        </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Approved Payslips</span>
+                          <span className="payroll-kpi-val">{payslips.length}</span>
+                          <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                            {payslips.length > 0 ? `Latest: ${MONTHS[(payslips[0].month || 1) - 1]} ${payslips[0].year}` : 'Awaiting payroll run'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Recent Logs */}
@@ -398,7 +419,9 @@ export default function MemberDashboard() {
                           {records.length === 0 && (
                             <tr>
                               <td colSpan="5" style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
-                                No attendance punches recorded yet. Click "Mark Attendance" to check in!
+                                {isCollege
+                                  ? 'No class attendance records yet. Click "Mark Attendance" to check in!'
+                                  : 'No attendance punches recorded yet. Click "Mark Attendance" to check in!'}
                               </td>
                             </tr>
                           )}
@@ -414,9 +437,13 @@ export default function MemberDashboard() {
                   ================================================================ */}
               {activeTab === 'mark-attendance' && (
                 <div className="modern-card kiosk-card-modern">
-                  <h3 className="card-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>Personal Face Check-In / Check-Out</h3>
+                  <h3 className="card-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>
+                    {isCollege ? 'Student Face Check-In / Check-Out' : 'Personal Face Check-In / Check-Out'}
+                  </h3>
                   <p className="card-subtitle" style={{ maxWidth: '460px', margin: '0 auto 12px auto', fontSize: '0.84rem' }}>
-                    Look directly into your camera. Organization geofencing and Wi-Fi policies are verified automatically.
+                    {isCollege
+                      ? 'Look directly into your camera. Classroom geofencing and campus Wi-Fi rules are verified automatically.'
+                      : 'Look directly into your camera. Organization geofencing and Wi-Fi policies are verified automatically.'}
                   </p>
 
                   <div className="video-view-wrap">
@@ -504,7 +531,7 @@ export default function MemberDashboard() {
                           <th>Date</th>
                           <th>Check In</th>
                           <th>Check Out</th>
-                          <th>Worked Hours</th>
+                          <th>{isCollege ? 'Class Hours' : 'Worked Hours'}</th>
                           <th>Verification</th>
                           <th>Day Status</th>
                         </tr>
@@ -540,9 +567,9 @@ export default function MemberDashboard() {
               )}
 
               {/* ================================================================
-                  TAB 4: APPROVED PAYSLIPS
+                  TAB 4: APPROVED PAYSLIPS (Corporate only)
                   ================================================================ */}
-              {activeTab === 'payslips' && (
+              {!isCollege && activeTab === 'payslips' && (
                 <div className="modern-card">
                   <div className="card-header-flex">
                     <div>

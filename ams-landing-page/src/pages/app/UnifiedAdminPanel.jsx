@@ -14,6 +14,7 @@ import '../../styles/ams-modern.css';
 import SidebarBrandHeader from '../../components/SidebarBrandHeader';
 import SidebarProfileMenu from '../../components/SidebarProfileMenu';
 import { formatTimeIST, formatShiftTime, getLiveTimeIST } from '../../utils/timeUtils';
+import { getCurrentCoordinates } from '../../utils/geoUtils';
 
 const resolveImageUrl = (url) => {
   if (!url) return '';
@@ -103,9 +104,10 @@ function CustomPayrollSelect({ value, options, onChange, minWidth = '130px' }) {
 export default function UnifiedAdminPanel() {
   const { user, logout } = useAuth();
 
-  // Master Admin check (only organization root accounts have master admin privileges)
+  // Master Admin & Organization Type checks
   const isMasterAdmin = (user?.role === 'master_admin' || user?.account_type === 'multi_branch' || user?.details?.Role === 'master_admin' || user?.details?.['Account Type'] === 'multi_branch') &&
     !user?.parent_company_id && !user?.details?.['Parent Company ID'];
+  const isCollege = (user?.organization_type || user?.details?.['Organization Type'] || 'corporate').toLowerCase() === 'college';
 
   const [activeTab, setActiveTab] = useState(() => {
     return isMasterAdmin ? 'branches' : 'overview';
@@ -115,7 +117,10 @@ export default function UnifiedAdminPanel() {
     if (isMasterAdmin && activeTab === 'overview') {
       setActiveTab('branches');
     }
-  }, [isMasterAdmin]);
+    if (isCollege && activeTab === 'payroll') {
+      setActiveTab(isMasterAdmin ? 'branches' : 'overview');
+    }
+  }, [isMasterAdmin, isCollege, activeTab]);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -188,19 +193,25 @@ export default function UnifiedAdminPanel() {
   };
 
   const handleDeleteBranch = async (branchId, branchName) => {
-    if (!window.confirm(`Are you sure you want to remove branch "${branchName}"? All its login and kiosk access will be disabled.`)) {
+    const unitLabel = isCollege ? 'department' : 'branch';
+    if (!window.confirm(`Are you sure you want to remove ${unitLabel} "${branchName}"? All its login and portal access will be disabled.`)) {
       return;
     }
     try {
       await api.deleteBranch(branchId);
       await loadBranches();
     } catch (err) {
-      alert(err.message || 'Failed to remove branch.');
+      alert(err.message || `Failed to remove ${unitLabel}.`);
     }
   };
 
   const handleCopyBranchCredentials = (bData) => {
-    const credText = `🏢 Attendify Branch Access Credentials\nLocation: ${bData.branch_name}\nPortal Login: ${window.location.origin}/login\nUsername: ${bData.username}\nDefault Password: ${bData.temporary_password || branchForm.password}\nFirst Login Note: Branch manager will add and verify their email via OTP.\nDirect Face Kiosk: ${window.location.origin}/app/kiosk?company=${encodeURIComponent(bData.company_name)}`;
+    const portalLink = bData.slug
+      ? `${window.location.origin}/kiosk/${bData.slug}`
+      : `${window.location.origin}/kiosk/${encodeURIComponent(bData.company_name || '')}`;
+    const credText = isCollege
+      ? `🎓 Attendify Department Access Credentials\nDepartment: ${bData.branch_name}\nPortal Login: ${window.location.origin}/login\nHOD Username: ${bData.username}\nDefault Password: ${bData.temporary_password || branchForm.password}\nFirst Login Note: HOD / Department admin will add and verify their email via OTP.\nDepartment Portal Link: ${portalLink}`
+      : `🏢 Attendify Branch Access Credentials\nLocation: ${bData.branch_name}\nPortal Login: ${window.location.origin}/login\nUsername: ${bData.username}\nDefault Password: ${bData.temporary_password || branchForm.password}\nFirst Login Note: Branch manager will add and verify their email via OTP.\nDirect Face Kiosk: ${portalLink}`;
     navigator.clipboard.writeText(credText);
     setCopiedShareText(true);
     setTimeout(() => setCopiedShareText(false), 3000);
@@ -234,9 +245,11 @@ export default function UnifiedAdminPanel() {
   const [activeFilter, setActiveFilter] = useState('all'); // 'all', 'present', 'absent'
   const [avatarErrors, setAvatarErrors] = useState({});
 
-  // Modals
+  // Modals & Settings Sub-Navigation
   const [modalImage, setModalImage] = useState(null);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsSubTab, setSettingsSubTab] = useState('shift'); // 'shift' | 'kiosk' | 'security'
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsAlert, setSettingsAlert] = useState({ text: '', type: '' });
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [attendanceSuccessModal, setAttendanceSuccessModal] = useState(null);
 
@@ -432,7 +445,8 @@ export default function UnifiedAdminPanel() {
     const imageData = canvas.toDataURL('image/jpeg', 0.80);
 
     try {
-      const result = await api.scanKiosk(imageData, '');
+      const coords = await getCurrentCoordinates();
+      const result = await api.scanKiosk(imageData, '', coords);
       setWebcamStatus(result.message || 'Action completed');
       if (result.name && result.name !== 'Unknown') {
         setRecognizedName(`✓ Recognized: ${result.name}`);
@@ -629,18 +643,33 @@ export default function UnifiedAdminPanel() {
     );
   };
 
-  // Save Settings Modal
+  // Save Settings Tab
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    setSettingsSaving(true);
+    setSettingsAlert({ text: '', type: '' });
     try {
+      let derivedReqHours = companyInfo.required_hours;
+      if (isCollege) {
+        try {
+          const [sh, sm] = String(companyInfo.check_in_time || '09:00').split(':').map(Number);
+          const [eh, em] = String(companyInfo.check_out_time || '17:00').split(':').map(Number);
+          if (![sh, sm, eh, em].some(Number.isNaN)) {
+            let mins = (eh * 60 + em) - (sh * 60 + sm);
+            if (mins <= 0) mins += 24 * 60;
+            derivedReqHours = (mins / 60).toFixed(1);
+          }
+        } catch { }
+      }
+
       await api.updateCompanySettings({
         address: companyInfo.address,
         contact: companyInfo.contact,
         email: companyInfo.email,
         check_in_time: companyInfo.check_in_time,
         check_out_time: companyInfo.check_out_time,
-        required_hours: companyInfo.required_hours,
-        leaves_per_month: companyInfo.leaves_per_month,
+        required_hours: derivedReqHours,
+        leaves_per_month: isCollege ? '0' : companyInfo.leaves_per_month,
         latitude: companyInfo.latitude,
         longitude: companyInfo.longitude,
         geofence_radius: companyInfo.geofence_radius,
@@ -659,11 +688,17 @@ export default function UnifiedAdminPanel() {
         });
       }
 
-      setShowSettingsModal(false);
       await loadDashboardData();
-      alert("Settings updated successfully!");
+      setSettingsAlert({
+        text: isCollege
+          ? 'Class timings, department portal & campus security settings saved successfully.'
+          : 'Shift timings, attendance rules & security settings saved successfully.',
+        type: 'success'
+      });
     } catch (err) {
-      alert(err.message || "Failed to update settings");
+      setSettingsAlert({ text: err.message || 'Failed to update settings.', type: 'error' });
+    } finally {
+      setSettingsSaving(false);
     }
   };
 
@@ -908,6 +943,53 @@ export default function UnifiedAdminPanel() {
     (m.designation && m.designation.toLowerCase().includes(payrollSearch.toLowerCase()))
   );
 
+  // Aggregate metrics for Multi-Branch / College Departments Hub
+  const branchHeadcountTotal = branches.reduce((acc, b) => acc + (b.total_headcount || 0), 0);
+  const branchPunchesTotal = branches.reduce((acc, b) => acc + (b.today_punches || 0), 0);
+  const activeUnitCount = isCollege ? branches.length : branches.length + 1;
+  const networkHeadcount = isCollege ? branchHeadcountTotal : (hqData?.total_headcount || 0) + branchHeadcountTotal;
+  const networkPunches = isCollege ? branchPunchesTotal : (hqData?.today_punches || 0) + branchPunchesTotal;
+  const networkAttendanceRate = networkHeadcount
+    ? Math.min(100, Math.round((networkPunches / networkHeadcount) * 100))
+    : 0;
+
+  const renderBranchFilterPills = () => {
+    if (!isMasterAdmin || branches.length === 0) return null;
+    return (
+      <div className="mb-location-filter-wrap">
+        <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#64748B', marginRight: '4px' }}>
+          {isCollege ? 'Department:' : 'Location Hub:'}
+        </span>
+        <button
+          type="button"
+          className={`mb-filter-pill ${selectedBranchFilter === 'all' ? 'active' : ''}`}
+          onClick={() => handleBranchFilterChange('all')}
+        >
+          {isCollege ? `All Departments (${branches.length})` : `All Hubs (${branches.length + 1})`}
+        </button>
+        {!isCollege && (
+          <button
+            type="button"
+            className={`mb-filter-pill ${selectedBranchFilter === String(user?.company_id || user?.id || 'hq') ? 'active' : ''}`}
+            onClick={() => handleBranchFilterChange(user?.company_id || user?.id || 'hq')}
+          >
+            Headquarters
+          </button>
+        )}
+        {branches.map((b) => (
+          <button
+            key={b.id}
+            type="button"
+            className={`mb-filter-pill ${selectedBranchFilter === String(b.id) ? 'active' : ''}`}
+            onClick={() => handleBranchFilterChange(b.id)}
+          >
+            {b.branch_name || b.company_name}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div className="modern-app-layout">
       {/* Mobile Drawer Backdrop */}
@@ -933,10 +1015,10 @@ export default function UnifiedAdminPanel() {
             <button
               className={`nav-item ${activeTab === 'branches' ? 'active' : ''}`}
               onClick={() => { setActiveTab('branches'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
-              title="Multi-Branch Hub"
+              title={isCollege ? 'Departments' : 'Multi-Branch Hub'}
             >
               <MultiBranchHubIcon size={20} />
-              <span className="nav-label">Multi-Branch Hub</span>
+              <span className="nav-label">{isCollege ? 'Departments' : 'Multi-Branch Hub'}</span>
             </button>
           ) : (
             <button
@@ -952,10 +1034,10 @@ export default function UnifiedAdminPanel() {
           <button
             className={`nav-item ${activeTab === 'attendance' ? 'active' : ''}`}
             onClick={() => { setActiveTab('attendance'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
-            title="Attendance"
+            title={isCollege && isMasterAdmin ? 'Campus Attendance' : 'Attendance'}
           >
             <AttendanceBadgeIcon size={20} />
-            <span className="nav-label">Attendance</span>
+            <span className="nav-label">{isCollege && isMasterAdmin ? 'Campus Attendance' : 'Attendance'}</span>
           </button>
 
           {!isMasterAdmin && (
@@ -972,29 +1054,31 @@ export default function UnifiedAdminPanel() {
           <button
             className={`nav-item ${activeTab === 'records' ? 'active' : ''}`}
             onClick={() => { setActiveTab('records'); setSidebarCollapsed(false); setMobileMenuOpen(false); }}
-            title="Students / Records"
+            title={isCollege ? 'Students & Faculty' : 'Students / Records'}
           >
             <StudentAvatarIcon size={20} />
-            <span className="nav-label">Students / Records</span>
+            <span className="nav-label">{isCollege ? 'Students & Faculty' : 'Students / Records'}</span>
           </button>
 
-          <button
-            className={`nav-item ${activeTab === 'payroll' ? 'active' : ''}`}
-            onClick={() => { setActiveTab('payroll'); setSidebarCollapsed(true); setMobileMenuOpen(false); }}
-            title="Payroll"
-          >
-            <PayrollWalletIcon size={20} />
-            <span className="nav-label">Payroll</span>
-          </button>
+          {!isCollege && (
+            <button
+              className={`nav-item ${activeTab === 'payroll' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('payroll'); setSidebarCollapsed(true); setMobileMenuOpen(false); }}
+              title="Payroll"
+            >
+              <PayrollWalletIcon size={20} />
+              <span className="nav-label">Payroll</span>
+            </button>
+          )}
 
           {!isMasterAdmin && (
             <button
-              className="nav-item"
-              onClick={() => { setShowSettingsModal(true); setMobileMenuOpen(false); }}
-              title="Shift Settings"
+              className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('settings'); setSidebarCollapsed(true); setMobileMenuOpen(false); }}
+              title={isCollege ? 'Class Settings' : 'Shift Settings'}
             >
               <ShiftSettingsIcon size={20} />
-              <span className="nav-label">Shift Settings</span>
+              <span className="nav-label">{isCollege ? 'Class Settings' : 'Shift Settings'}</span>
             </button>
           )}
         </nav>
@@ -1027,12 +1111,13 @@ export default function UnifiedAdminPanel() {
               </svg>
             </button>
             <h1 className="topbar-title">
-              {activeTab === 'branches' && 'Multi-Branch & Campus Network'}
+              {activeTab === 'branches' && (isCollege ? 'College Departments & Campus Hub' : 'Multi-Branch & Campus Network')}
               {activeTab === 'overview' && 'Dashboard'}
-              {activeTab === 'attendance' && 'Live Attendance Roster'}
+              {activeTab === 'attendance' && (isCollege && isMasterAdmin ? 'Campus Attendance Roster' : 'Live Attendance Roster')}
               {activeTab === 'mark-attendance' && 'Face Recognition Kiosk'}
-              {activeTab === 'records' && 'Student Records & Management'}
-              {activeTab === 'payroll' && 'Payroll & Compensation'}
+              {activeTab === 'records' && (isCollege ? 'Students & Faculty Directory' : 'Student Records & Management')}
+              {activeTab === 'payroll' && !isCollege && 'Payroll & Compensation'}
+              {activeTab === 'settings' && (isCollege ? 'Class & Campus Settings' : 'Shift & Policy Settings')}
             </h1>
           </div>
 
@@ -1056,9 +1141,14 @@ export default function UnifiedAdminPanel() {
 
             <div
               className="tenant-avatar"
-              style={{ width: '38px', height: '38px', fontSize: '0.95rem', cursor: 'pointer' }}
-              onClick={() => setShowSettingsModal(true)}
-              title="Company Settings"
+              style={{ width: '38px', height: '38px', fontSize: '0.95rem', cursor: isCollege && isMasterAdmin ? 'default' : 'pointer' }}
+              onClick={() => {
+                if (!(isCollege && isMasterAdmin)) {
+                  setActiveTab('settings');
+                  setSidebarCollapsed(true);
+                }
+              }}
+              title={isCollege && isMasterAdmin ? (user?.company_name || 'College Admin') : (isCollege ? 'Class & Campus Settings' : 'Shift & Policy Settings')}
             >
               {(user?.company_name || 'T')[0].toUpperCase()}
             </div>
@@ -1066,7 +1156,7 @@ export default function UnifiedAdminPanel() {
         </header>
 
         {/* CONTENT BODY */}
-        <div className={`modern-content-body ${activeTab === 'payroll' ? 'payroll-page-body' : ''}`}>
+        <div className={`modern-content-body ${(activeTab === 'payroll' || activeTab === 'settings') ? 'payroll-page-body' : ''}`}>
 
           {/* ==========================================================================
               TAB 0: MULTI-BRANCH & CAMPUS NETWORK (MASTER ADMIN HUB)
@@ -1076,8 +1166,12 @@ export default function UnifiedAdminPanel() {
               {/* HUB HEADER & ACTION */}
               <div className="mb-hub-header">
                 <div className="mb-hub-header-left">
-                  <h2>Multi-Branch & Campus Network</h2>
-                  <p>Centralized monitoring for regional offices, satellite branches, and college internship partner centers.</p>
+                  <h2>{isCollege ? 'College Departments & Campus Hub' : 'Multi-Branch & Campus Network'}</h2>
+                  <p>
+                    {isCollege
+                      ? 'Centralized Principal & Campus Admin monitoring across all academic departments.'
+                      : 'Centralized monitoring for regional offices, satellite branches, and college internship partner centers.'}
+                  </p>
                 </div>
                 <div>
                   <button
@@ -1096,7 +1190,13 @@ export default function UnifiedAdminPanel() {
                       <line x1="12" y1="5" x2="12" y2="19" />
                       <line x1="5" y1="12" x2="19" y2="12" />
                     </svg>
-                    <span>{showAddBranchForm ? 'Close Form' : 'Add New Branch / Location'}</span>
+                    <span>
+                      {showAddBranchForm
+                        ? 'Close Form'
+                        : isCollege
+                          ? 'Add Department'
+                          : 'Add New Branch / Location'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1105,40 +1205,35 @@ export default function UnifiedAdminPanel() {
               <div className="payroll-kpi-grid">
                 <div className="payroll-kpi-card">
                   <div className="payroll-kpi-info">
-                    <span className="payroll-kpi-label">Active Locations</span>
-                    <span className="payroll-kpi-val">{branches.length + 1} Active</span>
+                    <span className="payroll-kpi-label">{isCollege ? 'Active Departments' : 'Active Locations'}</span>
+                    <span className="payroll-kpi-val">{activeUnitCount} Active</span>
                   </div>
                 </div>
 
                 <div className="payroll-kpi-card">
                   <div className="payroll-kpi-info">
-                    <span className="payroll-kpi-label">Network Headcount</span>
+                    <span className="payroll-kpi-label">{isCollege ? 'Total Enrolled' : 'Network Headcount'}</span>
                     <span className="payroll-kpi-val">
-                      {(hqData?.total_headcount || 0) + branches.reduce((acc, b) => acc + (b.total_headcount || 0), 0)} Enrolled
+                      {networkHeadcount} {isCollege ? 'Students' : 'Enrolled'}
                     </span>
                   </div>
                 </div>
 
                 <div className="payroll-kpi-card">
                   <div className="payroll-kpi-info">
-                    <span className="payroll-kpi-label">Today's Punches</span>
+                    <span className="payroll-kpi-label">{isCollege ? "Today's Present" : "Today's Punches"}</span>
                     <span className="payroll-kpi-val">
-                      {(hqData?.today_punches || 0) + branches.reduce((acc, b) => acc + (b.today_punches || 0), 0)}
+                      {networkPunches}
                     </span>
                   </div>
                 </div>
 
                 <div className="payroll-kpi-card">
                   <div className="payroll-kpi-info">
-                    <span className="payroll-kpi-label">Network Attendance</span>
+                    <span className="payroll-kpi-label">{isCollege ? 'Campus Attendance' : 'Network Attendance'}</span>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                       <span className="payroll-kpi-val">
-                        {(() => {
-                          const totalHead = (hqData?.total_headcount || 0) + branches.reduce((acc, b) => acc + (b.total_headcount || 0), 0);
-                          const totalPunch = (hqData?.today_punches || 0) + branches.reduce((acc, b) => acc + (b.today_punches || 0), 0);
-                          if (!totalHead) return '0%';
-                          return `${Math.min(100, Math.round((totalPunch / totalHead) * 100))}%`;
-                        })()}
+                        {networkAttendanceRate}%
                       </span>
                       <span className="payroll-status-badge calculated">Live Sync</span>
                     </div>
@@ -1155,22 +1250,24 @@ export default function UnifiedAdminPanel() {
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                           <polyline points="20 6 9 17 4 12" />
                         </svg>
-                        <span>Branch Ready to Deploy</span>
+                        <span>{isCollege ? 'Department Ready to Deploy' : 'Branch Ready to Deploy'}</span>
                       </div>
                       <h3 style={{ margin: '0 0 6px 0', fontSize: '1.2rem', color: '#0F172A', fontWeight: 700 }}>
                         {branchShareData.branch_name} is Created!
                       </h3>
                       <p style={{ margin: 0, fontSize: '0.88rem', color: '#475569' }}>
-                        Share these credentials with the branch manager. They can immediately log in to manage their local attendance, or open their dedicated face kiosk.
+                        {isCollege
+                          ? 'Share these credentials with the HOD / Department Admin. They can immediately log in to manage department students and classroom attendance.'
+                          : 'Share these credentials with the branch manager. They can immediately log in to manage their local attendance, or open their dedicated face kiosk.'}
                       </p>
 
                       <div className="mb-share-grid">
                         <div>
-                          <div className="mb-share-item-label">Branch Name</div>
+                          <div className="mb-share-item-label">{isCollege ? 'Department Name' : 'Branch Name'}</div>
                           <div className="mb-share-item-val">{branchShareData.branch_name}</div>
                         </div>
                         <div>
-                          <div className="mb-share-item-label">Username</div>
+                          <div className="mb-share-item-label">{isCollege ? 'HOD Username' : 'Username'}</div>
                           <div className="mb-share-item-val">{branchShareData.username}</div>
                         </div>
                         <div>
@@ -1179,7 +1276,9 @@ export default function UnifiedAdminPanel() {
                         </div>
                         <div>
                           <div className="mb-share-item-label">Email Setup</div>
-                          <div className="mb-share-item-val" style={{ fontSize: '0.84rem', color: '#D97706' }}>Verified by Manager on 1st Login</div>
+                          <div className="mb-share-item-val" style={{ fontSize: '0.84rem', color: '#D97706' }}>
+                            {isCollege ? 'Verified by HOD on 1st Login' : 'Verified by Manager on 1st Login'}
+                          </div>
                         </div>
                       </div>
 
@@ -1206,7 +1305,7 @@ export default function UnifiedAdminPanel() {
                             <polyline points="15 3 21 3 21 9" />
                             <line x1="10" y1="14" x2="21" y2="3" />
                           </svg>
-                          <span>Open Member Portal Link</span>
+                          <span>{isCollege ? 'Open Department Portal Link' : 'Open Member Portal Link'}</span>
                         </a>
 
                         <button
@@ -1218,15 +1317,19 @@ export default function UnifiedAdminPanel() {
                             resetBranchFormState();
                           }}
                         >
-                          + Add Another Branch
+                          {isCollege ? '+ Add Another Department' : '+ Add Another Branch'}
                         </button>
                       </div>
                     </div>
                   ) : (
                     <div className="mb-form-card">
                       <div className="mb-form-header">
-                        <h3>Register New Branch / Campus Partner</h3>
-                        <p>Creates isolated attendance records and immediate manager credentials in seconds.</p>
+                        <h3>{isCollege ? 'Register New Department' : 'Register New Branch / Campus Partner'}</h3>
+                        <p>
+                          {isCollege
+                            ? 'Creates an isolated department space with immediate HOD / Admin login credentials.'
+                            : 'Creates isolated attendance records and immediate manager credentials in seconds.'}
+                        </p>
                       </div>
 
                       {branchFormError && (
@@ -1238,11 +1341,11 @@ export default function UnifiedAdminPanel() {
                       <form onSubmit={handleCreateBranch}>
                         <div className="mb-form-grid">
                           <div className="mb-input-group">
-                            <label>Branch or Campus Name *</label>
+                            <label>{isCollege ? 'Department Name *' : 'Branch or Campus Name *'}</label>
                             <input
                               type="text"
                               required
-                              placeholder="e.g. Pune Hub, Infosys Center, North Campus"
+                              placeholder={isCollege ? 'e.g. Computer Science (CSE), IT Dept, Mechanical' : 'e.g. Pune Hub, Infosys Center, North Campus'}
                               value={branchForm.branch_name}
                               onChange={(e) => {
                                 const val = e.target.value;
@@ -1259,11 +1362,11 @@ export default function UnifiedAdminPanel() {
                           </div>
 
                           <div className="mb-input-group">
-                            <label>Manager Login Username *</label>
+                            <label>{isCollege ? 'HOD / Department Admin Username *' : 'Manager Login Username *'}</label>
                             <input
                               type="text"
                               required
-                              placeholder="e.g. pune_hub_admin"
+                              placeholder={isCollege ? 'e.g. cse_hod_admin' : 'e.g. pune_hub_admin'}
                               value={branchForm.username}
                               onChange={(e) => setBranchForm({ ...branchForm, username: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })}
                             />
@@ -1333,7 +1436,9 @@ export default function UnifiedAdminPanel() {
                             className="mb-btn-primary"
                             disabled={creatingBranch}
                           >
-                            {creatingBranch ? 'Creating Branch...' : 'Create Branch & Generate Access →'}
+                            {creatingBranch
+                              ? (isCollege ? 'Creating Department...' : 'Creating Branch...')
+                              : (isCollege ? 'Create Department & Generate Access →' : 'Create Branch & Generate Access →')}
                           </button>
                         </div>
                       </form>
@@ -1342,11 +1447,11 @@ export default function UnifiedAdminPanel() {
                 </div>
               )}
 
-              {/* REGISTERED BRANCHES GRID */}
+              {/* REGISTERED BRANCHES / DEPARTMENTS GRID */}
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
                   <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0F172A', margin: 0 }}>
-                    Active Network Hubs ({branches.length + 1})
+                    {isCollege ? `Active Departments (${branches.length})` : `Active Network Hubs (${branches.length + 1})`}
                   </h3>
                   <span style={{ fontSize: '0.82rem', color: '#64748B' }}>
                     Live roll-up sync enabled
@@ -1354,52 +1459,89 @@ export default function UnifiedAdminPanel() {
                 </div>
 
                 <div className="mb-branches-grid">
-                  {/* HQ CARD */}
-                  <div className="mb-branch-card is-hq">
-                    <span className="mb-hq-pill">Headquarters</span>
-                    <div className="mb-card-top">
-                      <div className="mb-card-avatar" style={{ background: '#F5F3FF', color: '#6857DF' }}>
-                        HQ
+                  {/* HQ CARD (Corporate / Office only; hidden for College) */}
+                  {!isCollege && (
+                    <div className="mb-branch-card is-hq">
+                      <span className="mb-hq-pill">Headquarters</span>
+                      <div className="mb-card-top">
+                        <div className="mb-card-avatar" style={{ background: '#F5F3FF', color: '#6857DF' }}>
+                          HQ
+                        </div>
+                        <div>
+                          <h4 className="mb-branch-title">{hqData?.company_name || user?.company_name || 'Main HQ'}</h4>
+                          <p className="mb-branch-subtitle">{user?.email || 'Master Organization Account'}</p>
+                        </div>
                       </div>
-                      <div>
-                        <h4 className="mb-branch-title">{hqData?.company_name || user?.company_name || 'Main HQ'}</h4>
-                        <p className="mb-branch-subtitle">{user?.email || 'Master Organization Account'}</p>
+
+                      <div className="mb-metrics-box">
+                        <div>
+                          <div className="mb-metric-num">{hqData?.total_headcount || 0}</div>
+                          <div className="mb-metric-lbl">Headcount</div>
+                        </div>
+                        <div>
+                          <div className="mb-metric-num">{hqData?.today_punches || 0}</div>
+                          <div className="mb-metric-lbl">Punches</div>
+                        </div>
+                        <div>
+                          <div className="mb-metric-num">{hqData?.attendance_rate || 0}%</div>
+                          <div className="mb-metric-lbl">Attendance</div>
+                        </div>
+                      </div>
+
+                      <div className="mb-card-footer">
+                        <a
+                          href={kioskInfo.slug ? `/kiosk/${kioskInfo.slug}` : (hqData?.slug ? `/kiosk/${hqData.slug}` : '#')}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mb-kiosk-btn"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                          </svg>
+                          <span>HQ Portal Link</span>
+                        </a>
+                        <span style={{ fontSize: '0.78rem', color: '#64748B', fontWeight: 500 }}>Master HQ</span>
                       </div>
                     </div>
+                  )}
 
-                    <div className="mb-metrics-box">
-                      <div>
-                        <div className="mb-metric-num">{hqData?.total_headcount || 0}</div>
-                        <div className="mb-metric-lbl">Headcount</div>
-                      </div>
-                      <div>
-                        <div className="mb-metric-num">{hqData?.today_punches || 0}</div>
-                        <div className="mb-metric-lbl">Punches</div>
-                      </div>
-                      <div>
-                        <div className="mb-metric-num">{hqData?.attendance_rate || 0}%</div>
-                        <div className="mb-metric-lbl">Attendance</div>
-                      </div>
-                    </div>
-
-                    <div className="mb-card-footer">
-                      <a
-                        href={kioskInfo.slug ? `/kiosk/${kioskInfo.slug}` : (hqData?.slug ? `/kiosk/${hqData.slug}` : '#')}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mb-kiosk-btn"
+                  {/* EMPTY STATE FOR COLLEGE WHEN NO DEPARTMENTS EXIST */}
+                  {isCollege && branches.length === 0 && !showAddBranchForm && (
+                    <div
+                      className="mb-branch-card"
+                      style={{
+                        gridColumn: '1 / -1',
+                        alignItems: 'center',
+                        textAlign: 'center',
+                        padding: '36px 24px',
+                        borderStyle: 'dashed',
+                        borderColor: '#CBD5E1',
+                        background: '#F8FAFC'
+                      }}
+                    >
+                      <h4 style={{ margin: '0 0 6px 0', fontSize: '1.05rem', fontWeight: 700, color: '#0F172A' }}>
+                        No Departments Added Yet
+                      </h4>
+                      <p style={{ margin: '0 0 16px 0', fontSize: '0.88rem', color: '#64748B', maxWidth: '460px' }}>
+                        Create your first college department (e.g. CSE, IT, ECE, Mechanical) to generate HOD credentials and start onboarding classes & students.
+                      </p>
+                      <button
+                        type="button"
+                        className="mb-btn-primary"
+                        onClick={() => {
+                          setShowAddBranchForm(true);
+                          setBranchShareData(null);
+                          setBranchFormError('');
+                          resetBranchFormState();
+                        }}
                       >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                        </svg>
-                        <span>HQ Portal Link</span>
-                      </a>
-                      <span style={{ fontSize: '0.78rem', color: '#64748B', fontWeight: 500 }}>Master HQ</span>
+                        + Add First Department
+                      </button>
                     </div>
-                  </div>
+                  )}
 
-                  {/* CHILD BRANCH CARDS */}
+                  {/* CHILD BRANCH / DEPARTMENT CARDS */}
                   {branches.map((b) => (
                     <div key={b.id} className="mb-branch-card">
                       <div className="mb-card-top">
@@ -1411,7 +1553,7 @@ export default function UnifiedAdminPanel() {
                             {b.branch_name || b.company_name}
                           </h4>
                           <p className="mb-branch-subtitle" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {b.username} • {b.email ? (b.email_verified ? b.email : `${b.email} (Unverified)`) : 'Pending Manager Email'}
+                            {b.username} • {b.email ? (b.email_verified ? b.email : `${b.email} (Unverified)`) : (isCollege ? 'Pending HOD Email' : 'Pending Manager Email')}
                           </p>
                         </div>
                       </div>
@@ -1419,11 +1561,11 @@ export default function UnifiedAdminPanel() {
                       <div className="mb-metrics-box">
                         <div>
                           <div className="mb-metric-num">{b.total_headcount || 0}</div>
-                          <div className="mb-metric-lbl">Headcount</div>
+                          <div className="mb-metric-lbl">{isCollege ? 'Enrolled' : 'Headcount'}</div>
                         </div>
                         <div>
                           <div className="mb-metric-num">{b.today_punches || 0}</div>
-                          <div className="mb-metric-lbl">Punches</div>
+                          <div className="mb-metric-lbl">{isCollege ? 'Present' : 'Punches'}</div>
                         </div>
                         <div>
                           <div className="mb-metric-num">{b.attendance_rate || 0}%</div>
@@ -1442,13 +1584,13 @@ export default function UnifiedAdminPanel() {
                             <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
                           </svg>
-                          <span>Branch Portal Link</span>
+                          <span>{isCollege ? 'Department Portal Link' : 'Branch Portal Link'}</span>
                         </a>
 
                         <button
                           type="button"
                           className="mb-delete-btn"
-                          title="Remove branch"
+                          title={isCollege ? 'Remove department' : 'Remove branch'}
                           onClick={() => handleDeleteBranch(b.id, b.branch_name || b.company_name)}
                         >
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -2061,36 +2203,8 @@ export default function UnifiedAdminPanel() {
               ========================================================================== */}
           {activeTab === 'attendance' && (
             <div>
-              {/* BRANCH FILTER PILLS FOR MASTER ADMIN */}
-              {isMasterAdmin && branches.length > 0 && (
-                <div className="mb-location-filter-wrap">
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#64748B', marginRight: '4px' }}>Location Hub:</span>
-                  <button
-                    type="button"
-                    className={`mb-filter-pill ${selectedBranchFilter === 'all' ? 'active' : ''}`}
-                    onClick={() => handleBranchFilterChange('all')}
-                  >
-                    All Hubs ({branches.length + 1})
-                  </button>
-                  <button
-                    type="button"
-                    className={`mb-filter-pill ${selectedBranchFilter === String(user?.company_id || user?.id || 'hq') ? 'active' : ''}`}
-                    onClick={() => handleBranchFilterChange(user?.company_id || user?.id || 'hq')}
-                  >
-                    Headquarters
-                  </button>
-                  {branches.map(b => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      className={`mb-filter-pill ${selectedBranchFilter === String(b.id) ? 'active' : ''}`}
-                      onClick={() => handleBranchFilterChange(b.id)}
-                    >
-                      {b.branch_name || b.company_name}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {/* BRANCH / DEPARTMENT FILTER PILLS FOR MASTER ADMIN */}
+              {renderBranchFilterPills()}
 
               <div className="modern-card">
                 <div className="card-header-flex roster-header-flex">
@@ -2257,42 +2371,18 @@ export default function UnifiedAdminPanel() {
               ========================================================================== */}
           {activeTab === 'records' && (
             <div>
-              {/* BRANCH FILTER PILLS FOR MASTER ADMIN */}
-              {isMasterAdmin && branches.length > 0 && (
-                <div className="mb-location-filter-wrap">
-                  <span style={{ fontSize: '0.82rem', fontWeight: 600, color: '#64748B', marginRight: '4px' }}>Location Hub:</span>
-                  <button
-                    type="button"
-                    className={`mb-filter-pill ${selectedBranchFilter === 'all' ? 'active' : ''}`}
-                    onClick={() => handleBranchFilterChange('all')}
-                  >
-                    All Hubs ({branches.length + 1})
-                  </button>
-                  <button
-                    type="button"
-                    className={`mb-filter-pill ${selectedBranchFilter === String(user?.company_id || user?.id || 'hq') ? 'active' : ''}`}
-                    onClick={() => handleBranchFilterChange(user?.company_id || user?.id || 'hq')}
-                  >
-                    Headquarters
-                  </button>
-                  {branches.map(b => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      className={`mb-filter-pill ${selectedBranchFilter === String(b.id) ? 'active' : ''}`}
-                      onClick={() => handleBranchFilterChange(b.id)}
-                    >
-                      {b.branch_name || b.company_name}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {/* BRANCH / DEPARTMENT FILTER PILLS FOR MASTER ADMIN */}
+              {renderBranchFilterPills()}
 
               <div className="modern-card">
                 <div className="card-header-flex records-header-flex">
                   <div>
-                    <h3 className="card-title">Enrolled Members ({students.length})</h3>
-                    <p className="card-subtitle">Manage company biometric vector database & registered students</p>
+                    <h3 className="card-title">{isCollege ? `Enrolled Students & Faculty (${students.length})` : `Enrolled Members (${students.length})`}</h3>
+                    <p className="card-subtitle">
+                      {isCollege
+                        ? 'Manage campus biometric database & department student roster'
+                        : 'Manage company biometric vector database & registered students'}
+                    </p>
                   </div>
 
                   <button
@@ -2386,7 +2476,7 @@ export default function UnifiedAdminPanel() {
           {/* ==========================================================================
               TAB 5: PAYROLL & COMPENSATION INTEGRATION
               ========================================================================== */}
-          {activeTab === 'payroll' && (
+          {!isCollege && activeTab === 'payroll' && (
             <div className="payroll-layout-wrapper">
               {/* Vertical Secondary Sub-Sidebar (Attached flush to left collapsed outer sidebar) */}
               <aside className="payroll-secondary-sidebar">
@@ -2975,6 +3065,619 @@ export default function UnifiedAdminPanel() {
               </div>
             </div>
           )}
+
+          {/* ==========================================================================
+              TAB 6: SHIFT / CLASS & ORGANIZATION POLICY SETTINGS (100% PAYROLL LAYOUT)
+              ========================================================================== */}
+          {activeTab === 'settings' && (
+            <form id="company-settings-form" onSubmit={handleSaveSettings} className="payroll-layout-wrapper">
+              {/* Vertical Secondary Sub-Sidebar (Exact same layout & font as Payroll) */}
+              <aside className="payroll-secondary-sidebar">
+                <div className="payroll-secondary-header">
+                  <div className="payroll-sec-badge">{isCollege ? 'Class & Policy' : 'Shift & Policy'}</div>
+                </div>
+
+                <nav className="payroll-secondary-nav">
+                  <button
+                    type="button"
+                    className={`payroll-sec-nav-item ${settingsSubTab === 'shift' ? 'active' : ''}`}
+                    onClick={() => setSettingsSubTab('shift')}
+                    title={isCollege ? 'Class Timings & Rules' : 'Shift Timings & Attendance Rules'}
+                  >
+                    <ShiftSettingsIcon size={18} />
+                    <span className="payroll-sec-label">{isCollege ? 'Class & Rules' : 'Shift & Rules'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`payroll-sec-nav-item ${settingsSubTab === 'kiosk' ? 'active' : ''}`}
+                    onClick={() => setSettingsSubTab('kiosk')}
+                    title={isCollege ? 'Department & Kiosk Portal' : 'Organization & Kiosk Portal'}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                      <line x1="8" y1="21" x2="16" y2="21" />
+                      <line x1="12" y1="17" x2="12" y2="21" />
+                    </svg>
+                    <span className="payroll-sec-label">{isCollege ? 'Dept & Kiosk Portal' : 'Org & Kiosk Portal'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`payroll-sec-nav-item ${settingsSubTab === 'security' ? 'active' : ''}`}
+                    onClick={() => setSettingsSubTab('security')}
+                    title="Geofencing & Wi-Fi IP Security"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z" />
+                      <circle cx="12" cy="10" r="3" />
+                    </svg>
+                    <span className="payroll-sec-label">Location & Wi-Fi</span>
+                  </button>
+                </nav>
+
+                <div className="payroll-secondary-footer">
+                  <div className="tenant-badge" style={{ cursor: 'default' }}>
+                    <div className="tenant-avatar" style={{ background: '#EEF2FF', color: '#6857DF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {(user?.branch_name || user?.company_name || 'A')[0].toUpperCase()}
+                    </div>
+                    <div className="tenant-info">
+                      <div className="name">{user?.branch_name || user?.company_name || 'Workspace'}</div>
+                      <div className="role">{formatShiftTime(companyInfo.check_in_time)} – {formatShiftTime(companyInfo.check_out_time)}</div>
+                    </div>
+                  </div>
+                </div>
+              </aside>
+
+              {/* Main Content Panel (Exact Payroll Classes, Padding, Margins & Font Sizes) */}
+              <div className="payroll-main-panel">
+                {settingsAlert.text && (
+                  <div
+                    style={{
+                      padding: '12px 18px',
+                      borderRadius: '12px',
+                      fontSize: '0.86rem',
+                      fontWeight: 500,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      background: settingsAlert.type === 'error' ? '#FEF2F2' : '#F0FDF4',
+                      border: `1px solid ${settingsAlert.type === 'error' ? '#FECACA' : '#BBF7D0'}`,
+                      color: settingsAlert.type === 'error' ? '#B91C1C' : '#15803D'
+                    }}
+                  >
+                    <span>{settingsAlert.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSettingsAlert({ text: '', type: '' })}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 0 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
+                {/* Top Filter / Quick Timings Controls Bar */}
+                <div className="payroll-filter-bar">
+                  <div className="payroll-controls-left">
+                    <div className="payroll-control-group">
+                      <label className="payroll-control-label">{isCollege ? 'Class Start:' : 'Shift Start:'}</label>
+                      <input
+                        type="time"
+                        className="payroll-input"
+                        value={companyInfo.check_in_time}
+                        onChange={(e) => setCompanyInfo({ ...companyInfo, check_in_time: e.target.value })}
+                        required
+                      />
+                    </div>
+
+                    <div className="payroll-control-group">
+                      <label className="payroll-control-label">{isCollege ? 'Class End:' : 'Shift End:'}</label>
+                      <input
+                        type="time"
+                        className="payroll-input"
+                        value={companyInfo.check_out_time}
+                        onChange={(e) => setCompanyInfo({ ...companyInfo, check_out_time: e.target.value })}
+                        required
+                      />
+                    </div>
+
+                    {!isCollege && (
+                      <div className="payroll-control-group">
+                        <label className="payroll-control-label">Required Hrs:</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="1"
+                          max="24"
+                          className="payroll-input"
+                          style={{ width: '70px' }}
+                          value={companyInfo.required_hours}
+                          onChange={(e) => setCompanyInfo({ ...companyInfo, required_hours: e.target.value })}
+                          required
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="payroll-controls-right">
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => { loadDashboardData(); setSettingsAlert({ text: '', type: '' }); }}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-solid-primary"
+                      disabled={settingsSaving}
+                    >
+                      {settingsSaving ? 'Saving...' : 'Save Changes'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Top 4 KPI Cards (Exact Payroll Proportions) */}
+                <div className="payroll-kpi-grid">
+                  {isCollege ? (
+                    <>
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Class Start</span>
+                          <span className="payroll-kpi-val">{formatShiftTime(companyInfo.check_in_time)}</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Class End</span>
+                          <span className="payroll-kpi-val">{formatShiftTime(companyInfo.check_out_time)}</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Classroom Radius</span>
+                          <span className="payroll-kpi-val">{companyInfo.geofence_radius || 25}m</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Security Locks</span>
+                          <div>
+                            <span className={`payroll-status-badge ${companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'approved' : 'calculated'}`}>
+                              {companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'Enforced' : 'Standard'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Daily Shift Target</span>
+                          <span className="payroll-kpi-val">{companyInfo.required_hours || '8.0'} hrs</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Shift Window</span>
+                          <span className="payroll-kpi-val" style={{ fontSize: '1.15rem' }}>
+                            {formatShiftTime(companyInfo.check_in_time)} – {formatShiftTime(companyInfo.check_out_time)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Paid Leaves / Month</span>
+                          <span className="payroll-kpi-val">{companyInfo.leaves_per_month || '2'} Days</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Security Policy</span>
+                          <div>
+                            <span className={`payroll-status-badge ${companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'approved' : 'calculated'}`}>
+                              {companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'Enforced' : 'Standard'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* SUB-TAB 1: SHIFT / CLASS TIMINGS TABLE */}
+                {settingsSubTab === 'shift' && (
+                  <div className="modern-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">
+                          {isCollege ? 'Class Timings & Department Rules (2)' : 'Shift Timings & Attendance Rules (4)'}
+                        </h3>
+                        <p className="card-subtitle">
+                          {isCollege
+                            ? `Configure daily class window (${formatShiftTime(companyInfo.check_in_time)} – ${formatShiftTime(companyInfo.check_out_time)}) for student portals and classroom scanning`
+                            : `Automated check-in window, required hours & paid leaves for ${formatShiftTime(companyInfo.check_in_time)} – ${formatShiftTime(companyInfo.check_out_time)}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table payroll-table">
+                        <thead>
+                          <tr>
+                            <th>Policy Rule</th>
+                            <th>Behavior Description</th>
+                            <th style={{ textAlign: 'right' }}>Setting</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>{isCollege ? 'Class Start Time' : 'Shift Start Time'}</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {isCollege ? 'Daily lecture / campus start time for this department' : 'Daily office shift start time'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="time"
+                                className="payroll-input"
+                                value={companyInfo.check_in_time}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, check_in_time: e.target.value })}
+                                required
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>{isCollege ? 'Class End Time' : 'Shift End Time'}</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {isCollege ? 'Daily lecture / campus closing time for this department' : 'Daily office shift end time'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="time"
+                                className="payroll-input"
+                                value={companyInfo.check_out_time}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, check_out_time: e.target.value })}
+                                required
+                              />
+                            </td>
+                          </tr>
+
+                          {!isCollege && (
+                            <>
+                              <tr>
+                                <td><strong>Required Hours / Day</strong></td>
+                                <td style={{ color: '#64748B' }}>Daily working hour benchmark for Full Day attendance</td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    min="1"
+                                    max="24"
+                                    className="payroll-input"
+                                    style={{ width: '90px' }}
+                                    value={companyInfo.required_hours}
+                                    onChange={(e) => setCompanyInfo({ ...companyInfo, required_hours: e.target.value })}
+                                    required
+                                  />
+                                </td>
+                              </tr>
+
+                              <tr>
+                                <td><strong>Paid Leaves / Month</strong></td>
+                                <td style={{ color: '#64748B' }}>Monthly paid leave balance allocated per member</td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="31"
+                                    className="payroll-input"
+                                    style={{ width: '90px' }}
+                                    value={companyInfo.leaves_per_month}
+                                    onChange={(e) => setCompanyInfo({ ...companyInfo, leaves_per_month: e.target.value })}
+                                    required
+                                  />
+                                </td>
+                              </tr>
+                            </>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* SUB-TAB 2: ORGANIZATION / DEPARTMENT & KIOSK PORTAL TABLE */}
+                {settingsSubTab === 'kiosk' && (
+                  <div className="modern-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">
+                          {isCollege ? 'Department Profile & Kiosk Portal (5)' : 'Organization Profile & Kiosk Portal (5)'}
+                        </h3>
+                        <p className="card-subtitle">
+                          {isCollege
+                            ? 'Manage department contact details, student portal link slug, and 6-digit access code'
+                            : 'Manage tenant contact metadata, dedicated kiosk link slug, and 6-digit access code'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table payroll-table">
+                        <thead>
+                          <tr>
+                            <th>Field</th>
+                            <th>Details</th>
+                            <th style={{ textAlign: 'right' }}>Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>{isCollege ? 'Campus / Department Address' : 'Office / Campus Address'}</strong></td>
+                            <td style={{ color: '#64748B' }}>Primary location address displayed on records</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="text"
+                                className="payroll-input"
+                                style={{ width: '280px', textAlign: 'left' }}
+                                value={companyInfo.address}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, address: e.target.value })}
+                                placeholder="Enter full address"
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Contact Phone</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {isCollege ? 'HOD or department coordinator phone number' : 'Administrator or reception support phone number'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="text"
+                                className="payroll-input"
+                                style={{ width: '220px', textAlign: 'left' }}
+                                value={companyInfo.contact}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, contact: e.target.value })}
+                                placeholder="+91 98765 43210"
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Support Email</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {isCollege ? 'Official department email for notifications' : 'Official email for organization notifications'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="email"
+                                className="payroll-input"
+                                style={{ width: '220px', textAlign: 'left' }}
+                                value={companyInfo.email}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, email: e.target.value })}
+                                placeholder={isCollege ? 'hod@college.edu' : 'admin@company.com'}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Dedicated Portal URL Slug</strong></td>
+                            <td style={{ color: '#64748B' }}>Public portal link: <code style={{ color: '#6857DF' }}>/kiosk/{kioskInfo.slug || 'org'}</code></td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="text"
+                                className="payroll-input"
+                                style={{ width: '220px', textAlign: 'left' }}
+                                value={kioskInfo.slug}
+                                onChange={(e) => setKioskInfo({ ...kioskInfo, slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '') })}
+                                placeholder="your-org"
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Kiosk PIN (6 Digits)</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {isCollege ? 'Access code shared with students and classroom portals' : 'Access code shared with tablets and member self-signup'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="text"
+                                  maxLength="6"
+                                  className="payroll-input"
+                                  style={{ width: '130px', letterSpacing: '2px' }}
+                                  value={kioskInfo.kiosk_pin}
+                                  onChange={(e) => setKioskInfo({ ...kioskInfo, kiosk_pin: e.target.value.replace(/\D/g, '') })}
+                                  placeholder="123456"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleRegeneratePin}
+                                  disabled={regeneratingPin}
+                                  className="payroll-btn-action edit-salary"
+                                >
+                                  {regeneratingPin ? '...' : 'Regen'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* SUB-TAB 3: LOCATION & WI-FI SECURITY TABLE */}
+                {settingsSubTab === 'security' && (
+                  <div className="modern-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">
+                          {isCollege ? 'Classroom Geofencing & Campus Wi-Fi Lock (5)' : 'Geofencing & Office Wi-Fi Lock (5)'}
+                        </h3>
+                        <p className="card-subtitle">
+                          GPS perimeter & IP verification rules {adminLocMsg ? `• ✓ ${adminLocMsg}` : ''}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleDetectAdminLocation}
+                        disabled={detectingAdminLoc}
+                        className="btn-outline"
+                      >
+                        {detectingAdminLoc ? 'Detecting GPS...' : 'Detect Current Location'}
+                      </button>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table payroll-table">
+                        <thead>
+                          <tr>
+                            <th>Security Rule</th>
+                            <th>Policy Details</th>
+                            <th style={{ textAlign: 'right' }}>Configuration</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>GPS Geofencing Check</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {isCollege
+                                ? 'Reject student phone scans outside registered classroom/campus radius'
+                                : 'Reject member scans outside registered office radius'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="150px"
+                                value={companyInfo.geofence_enabled ? 1 : 0}
+                                options={[
+                                  { value: 0, label: 'Disabled' },
+                                  { value: 1, label: 'Enforced' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, geofence_enabled: Boolean(val) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>{isCollege ? 'Campus Coordinates (Lat / Lng)' : 'Office Coordinates (Lat / Lng)'}</strong></td>
+                            <td style={{ color: '#64748B' }}>Center GPS coordinates for perimeter calculation</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="text"
+                                  className="payroll-input"
+                                  style={{ width: '125px' }}
+                                  value={companyInfo.latitude || ''}
+                                  onChange={(e) => setCompanyInfo({ ...companyInfo, latitude: e.target.value })}
+                                  placeholder="Latitude"
+                                />
+                                <input
+                                  type="text"
+                                  className="payroll-input"
+                                  style={{ width: '125px' }}
+                                  value={companyInfo.longitude || ''}
+                                  onChange={(e) => setCompanyInfo({ ...companyInfo, longitude: e.target.value })}
+                                  placeholder="Longitude"
+                                />
+                              </div>
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>{isCollege ? 'Allowed Classroom / Wing Radius' : 'Allowed Perimeter Radius'}</strong></td>
+                            <td style={{ color: '#64748B' }}>Maximum permitted GPS radius around coordinates</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="195px"
+                                value={Number(companyInfo.geofence_radius || (isCollege ? 25 : 100))}
+                                options={isCollege
+                                  ? [
+                                    { value: 15, label: '15m (Tight Room)' },
+                                    { value: 25, label: '25m (Classroom / Wing)' },
+                                    { value: 50, label: '50m (Department Block)' },
+                                    { value: 100, label: '100m (Campus Zone)' }
+                                  ]
+                                  : [
+                                    { value: 50, label: '50m (Strict Building)' },
+                                    { value: 100, label: '100m (Standard)' },
+                                    { value: 250, label: '250m (Large Office)' },
+                                    { value: 500, label: '500m (Large Campus)' }
+                                  ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, geofence_radius: Number(val) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>{isCollege ? 'Campus Wi-Fi IP Lock' : 'Office Wi-Fi IP Lock'}</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {isCollege
+                                ? 'Allow scans only from authorized campus broadband IP'
+                                : 'Allow punches only from authorized office broadband IP'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="150px"
+                                value={companyInfo.ip_verification_enabled ? 1 : 0}
+                                options={[
+                                  { value: 0, label: 'Disabled' },
+                                  { value: 1, label: 'Enforced' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, ip_verification_enabled: Boolean(val) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Authorized Public IP</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {companyInfo.current_detected_ip
+                                ? <>Detected: <strong style={{ fontFamily: 'monospace', color: '#0F172A' }}>{companyInfo.current_detected_ip}</strong></>
+                                : 'Authorized IPv4 / CIDR address'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="text"
+                                  className="payroll-input"
+                                  style={{ width: '165px', textAlign: 'left' }}
+                                  value={companyInfo.office_ip || ''}
+                                  onChange={(e) => setCompanyInfo({ ...companyInfo, office_ip: e.target.value })}
+                                  placeholder="e.g. 103.21.124.89"
+                                />
+                                {companyInfo.current_detected_ip && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCompanyInfo({ ...companyInfo, office_ip: companyInfo.current_detected_ip, ip_verification_enabled: true })}
+                                    className="payroll-btn-action edit-salary"
+                                  >
+                                    Use My IP
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </form>
+          )}
         </div>
       </main>
 
@@ -3060,350 +3763,6 @@ export default function UnifiedAdminPanel() {
                   disabled={enrollCapturing || !enrollName.trim()}
                 >
                   {enrollCapturing ? 'Processing Burst...' : 'Start 20-Frame Capture'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ==========================================================================
-          MODAL 2: SHIFT SETTINGS & COMPANY POLICY
-          ========================================================================== */}
-      {showSettingsModal && (
-        <div className="modern-modal-overlay" onClick={() => setShowSettingsModal(false)}>
-          <div className="modern-modal-dialog" onClick={(e) => e.stopPropagation()}>
-            <div className="card-header-flex">
-              <div>
-                <h3 className="card-title">Company & Shift Configuration</h3>
-                <p className="card-subtitle">Set check-in windows, required hours & tenant contact</p>
-              </div>
-              <button
-                className="icon-btn"
-                style={{ width: '32px', height: '32px' }}
-                onClick={() => setShowSettingsModal(false)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveSettings}>
-              <div className="modal-form-grid-2">
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Shift Start (HH:MM):
-                  </label>
-                  <input
-                    type="time"
-                    value={companyInfo.check_in_time}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, check_in_time: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Shift End (HH:MM):
-                  </label>
-                  <input
-                    type="time"
-                    value={companyInfo.check_out_time}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, check_out_time: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              <div className="modal-form-grid-2">
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Required Hours / Day:
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={companyInfo.required_hours}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, required_hours: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Leaves Allowed / Month:
-                  </label>
-                  <input
-                    type="number"
-                    value={companyInfo.leaves_per_month}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, leaves_per_month: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                  Office Address:
-                </label>
-                <input
-                  type="text"
-                  value={companyInfo.address}
-                  onChange={(e) => setCompanyInfo({ ...companyInfo, address: e.target.value })}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                />
-              </div>
-
-              <div className="modal-form-grid-2" style={{ marginBottom: '18px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Contact Phone:
-                  </label>
-                  <input
-                    type="text"
-                    value={companyInfo.contact}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, contact: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Support Email:
-                  </label>
-                  <input
-                    type="email"
-                    value={companyInfo.email}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, email: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              {/* Dedicated Kiosk Portal Configuration */}
-              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
-                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#EEF2FF', color: '#6857DF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                      <line x1="8" y1="21" x2="16" y2="21" />
-                      <line x1="12" y1="17" x2="12" y2="21" />
-                    </svg>
-                  </div>
-                  Reception / Kiosk Portal Configuration
-                </div>
-                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 12px 0' }}>
-                  Custom URL slug and 6-digit access code for front-desk attendance tablets or employee kiosks.
-                </p>
-
-                <div className="modal-form-grid-2">
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Kiosk URL Slug:
-                    </label>
-                    <div style={{ display: 'flex', alignItems: 'center', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px', height: '38px' }}>
-                      <span style={{ fontSize: '0.78rem', color: '#94A3B8', fontWeight: 500, marginRight: '4px' }}>/kiosk/</span>
-                      <input
-                        type="text"
-                        value={kioskInfo.slug}
-                        onChange={(e) => setKioskInfo({ ...kioskInfo, slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '') })}
-                        style={{ width: '100%', border: 'none', outline: 'none', fontSize: '0.84rem', fontWeight: '600', color: '#1E293B', padding: 0 }}
-                        placeholder="your-org"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Kiosk PIN (6 Digits):
-                    </label>
-                    <div style={{ display: 'flex', gap: '6px', height: '38px' }}>
-                      <input
-                        type="text"
-                        maxLength="6"
-                        value={kioskInfo.kiosk_pin}
-                        onChange={(e) => setKioskInfo({ ...kioskInfo, kiosk_pin: e.target.value.replace(/\D/g, '') })}
-                        style={{ flex: 1, padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', letterSpacing: '3px', fontWeight: '400', fontSize: '0.92rem' }}
-                        placeholder="123456"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleRegeneratePin}
-                        disabled={regeneratingPin}
-                        className="btn-outline"
-                        style={{ padding: '0 10px', fontSize: '0.74rem', whiteSpace: 'nowrap', height: '100%' }}
-                        title="Generate random PIN"
-                      >
-                        {regeneratingPin ? '...' : 'Regen'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Office Geofencing Configuration */}
-              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
-                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#F0FDF4', color: '#16A34A', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z"></path>
-                      <circle cx="12" cy="10" r="3"></circle>
-                    </svg>
-                  </div>
-                  Office Geofencing (100% Free GPS)
-                </div>
-                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 10px 0' }}>
-                  Prevent punches from home. Employees outside your office perimeter will be rejected automatically.
-                </p>
-
-                <div style={{ marginBottom: '10px' }}>
-                  <button
-                    type="button"
-                    onClick={handleDetectAdminLocation}
-                    disabled={detectingAdminLoc}
-                    className="btn-outline"
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '7px 12px', fontSize: '0.80rem', fontWeight: '600', color: '#4F46E5', borderColor: '#C7D2FE', background: '#EEF2FF' }}
-                  >
-                    {detectingAdminLoc ? 'Acquiring GPS...' : '📍 Detect My Current Office Location'}
-                  </button>
-                  {adminLocMsg && (
-                    <div style={{ fontSize: '0.74rem', color: '#16A34A', fontWeight: '600', marginTop: '4px' }}>
-                      ✓ {adminLocMsg}
-                    </div>
-                  )}
-                </div>
-
-                <div className="modal-form-grid-2">
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Office Latitude:
-                    </label>
-                    <input
-                      type="text"
-                      value={companyInfo.latitude || ''}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, latitude: e.target.value })}
-                      placeholder="e.g. 18.5204303"
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Office Longitude:
-                    </label>
-                    <input
-                      type="text"
-                      value={companyInfo.longitude || ''}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, longitude: e.target.value })}
-                      placeholder="e.g. 73.8567437"
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
-                    />
-                  </div>
-                </div>
-
-                <div className="modal-form-grid-2" style={{ marginTop: '10px' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Allowed Perimeter Radius:
-                    </label>
-                    <select
-                      value={companyInfo.geofence_radius || 100}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, geofence_radius: Number(e.target.value) })}
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem', background: '#FFF' }}
-                    >
-                      <option value="50">50 meters (Strict Building)</option>
-                      <option value="100">100 meters (Standard)</option>
-                      <option value="250">250 meters</option>
-                      <option value="500">500 meters (Large Campus)</option>
-                    </select>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '6px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.80rem', color: '#334155', fontWeight: '600', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={companyInfo.geofence_enabled || false}
-                        onChange={(e) => setCompanyInfo({ ...companyInfo, geofence_enabled: e.target.checked })}
-                        style={{ width: '16px', height: '16px', accentColor: '#4F46E5', cursor: 'pointer' }}
-                      />
-                      Enforce Geofencing Check
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {/* Office Wi-Fi / IP Network Security */}
-              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
-                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#EFF6FF', color: '#2563EB', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="10"></circle>
-                      <line x1="2" y1="12" x2="22" y2="12"></line>
-                      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-                    </svg>
-                  </div>
-                  Office Wi-Fi / IP Network Security
-                </div>
-                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 10px 0' }}>
-                  Optional IP lock. Only scans originating from authorized office Wi-Fi or broadband will be accepted.
-                </p>
-
-                {companyInfo.current_detected_ip && (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '6px 10px', marginBottom: '10px' }}>
-                    <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                      Current Detected IP: <strong style={{ color: '#1E293B', fontFamily: 'monospace' }}>{companyInfo.current_detected_ip}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setCompanyInfo({ ...companyInfo, office_ip: companyInfo.current_detected_ip, ip_verification_enabled: true })}
-                      style={{ padding: '4px 8px', borderRadius: '6px', background: '#EEF2FF', border: 'none', color: '#4F46E5', fontSize: '0.74rem', fontWeight: '600', cursor: 'pointer' }}
-                    >
-                      Use as Office IP
-                    </button>
-                  </div>
-                )}
-
-                <div className="modal-form-grid-2">
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Authorized Office IP:
-                    </label>
-                    <input
-                      type="text"
-                      value={companyInfo.office_ip || ''}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, office_ip: e.target.value })}
-                      placeholder="e.g. 103.21.124.89 (or blank)"
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '6px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.80rem', color: '#334155', fontWeight: '600', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={companyInfo.ip_verification_enabled || false}
-                        onChange={(e) => setCompanyInfo({ ...companyInfo, ip_verification_enabled: e.target.checked })}
-                        style={{ width: '16px', height: '16px', accentColor: '#4F46E5', cursor: 'pointer' }}
-                      />
-                      Enforce Office Wi-Fi Lock
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  onClick={() => setShowSettingsModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-solid-primary"
-                >
-                  Save Changes
                 </button>
               </div>
             </form>
