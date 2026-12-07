@@ -21,7 +21,15 @@ const resolveImageUrl = (url) => {
     return url;
   }
   const apiOrigin = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000/api').replace(/\/api\/?$/, '');
-  return `${apiOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
+  const fullUrl = `${apiOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
+  if (url.includes('/api/attendance/snapshot/')) {
+    const token = localStorage.getItem('ams_token');
+    if (token) {
+      const sep = fullUrl.includes('?') ? '&' : '?';
+      return `${fullUrl}${sep}token=${encodeURIComponent(token)}`;
+    }
+  }
+  return fullUrl;
 };
 
 function CustomPayrollSelect({ value, options, onChange, minWidth = '130px' }) {
@@ -206,15 +214,25 @@ export default function UnifiedAdminPanel() {
     setTimeout(() => setCopiedShareText(false), 3000);
   };
 
+  const getIstIsoDate = (offsetDays = 0) => {
+    const d = new Date(Date.now() + 5.5 * 3600 * 1000 + offsetDays * 86400 * 1000);
+    return d.toISOString().slice(0, 10);
+  };
+  const todayIso = getIstIsoDate(0);
+  const yesterdayIso = getIstIsoDate(-1);
+
   const handleBranchFilterChange = async (bId) => {
     setSelectedBranchFilter(bId);
     try {
       setLoading(true);
       const [todayRes, studentsRes] = await Promise.all([
-        api.getTodayAttendance(bId),
+        api.getTodayAttendance({ branch_id: bId, date: selectedAttendanceDate }),
         api.getStudents(bId)
       ]);
-      if (todayRes) setTodayData(todayRes);
+      if (todayRes) {
+        if (selectedAttendanceDate === todayIso) setTodayData(todayRes);
+        setDateRosterData(todayRes);
+      }
       if (studentsRes) setStudents(studentsRes.students || []);
     } catch (err) {
       console.error("Error filtering by branch:", err);
@@ -225,9 +243,134 @@ export default function UnifiedAdminPanel() {
 
   // Data states
   const [todayData, setTodayData] = useState(null);
+  const [dateRosterData, setDateRosterData] = useState(null);
+  const [selectedAttendanceDate, setSelectedAttendanceDate] = useState(() => getIstIsoDate(0));
+  const [dateLoading, setDateLoading] = useState(false);
   const [students, setStudents] = useState([]);
-  const [historyRecords, setHistoryRecords] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const initDateNow = new Date();
+  const [exportMonth, setExportMonth] = useState(initDateNow.getMonth() + 1);
+  const [exportYear, setExportYear] = useState(initDateNow.getFullYear());
+
+  const [regularizeModal, setRegularizeModal] = useState({
+    open: false,
+    name: '',
+    companyId: '',
+    date: '',
+    checkinTime: '',
+    checkoutTime: '',
+    dayStatus: 'Full Day',
+    saving: false,
+    error: ''
+  });
+
+  const [memberHistoryModal, setMemberHistoryModal] = useState({
+    open: false,
+    name: '',
+    companyId: '',
+    branchName: '',
+    month: initDateNow.getMonth() + 1,
+    year: initDateNow.getFullYear(),
+    loading: false,
+    records: []
+  });
+
+  const loadAttendanceForDate = async (dateIso = selectedAttendanceDate, branchId = selectedBranchFilter) => {
+    setDateLoading(true);
+    try {
+      const res = await api.getTodayAttendance({
+        date: dateIso,
+        branch_id: branchId || 'all'
+      });
+      if (res) {
+        setDateRosterData(res);
+        if (dateIso === todayIso && (!branchId || branchId === 'all')) {
+          setTodayData(res);
+        }
+      }
+    } catch (err) {
+      console.error("Error loading attendance date:", err);
+    } finally {
+      setDateLoading(false);
+    }
+  };
+
+  const openRegularizeModal = (row, fallbackDate = selectedAttendanceDate) => {
+    setRegularizeModal({
+      open: true,
+      name: row.name,
+      companyId: row.company_id || (selectedBranchFilter !== 'all' ? selectedBranchFilter : ''),
+      date: row.date_iso || row.date || fallbackDate,
+      checkinTime: row.checkin ? String(row.checkin).slice(0, 5) : (companyInfo.check_in_time || '09:00').slice(0, 5),
+      checkoutTime: row.checkout ? String(row.checkout).slice(0, 5) : (companyInfo.check_out_time || '18:00').slice(0, 5),
+      dayStatus: ['Full Day', 'Half Day', 'Absent'].includes(row.day_status) ? row.day_status : 'Full Day',
+      saving: false,
+      error: ''
+    });
+  };
+
+  const openMemberHistoryModal = async (row, monthVal = exportMonth, yearVal = exportYear) => {
+    setMemberHistoryModal({
+      open: true,
+      name: row.name,
+      companyId: row.company_id || '',
+      branchName: row.branch_name || '',
+      month: monthVal,
+      year: yearVal,
+      loading: true,
+      records: []
+    });
+    try {
+      const res = await api.getAttendanceHistory({
+        name: row.name,
+        month: monthVal,
+        year: yearVal,
+        ...(row.company_id ? { branch_id: row.company_id } : {})
+      });
+      setMemberHistoryModal((prev) => ({
+        ...prev,
+        loading: false,
+        records: (res?.records || []).filter((r) => r.name.toLowerCase() === row.name.toLowerCase())
+      }));
+    } catch (err) {
+      setMemberHistoryModal((prev) => ({ ...prev, loading: false }));
+    }
+  };
+
+  const handleRegularizeSubmit = async (e) => {
+    e.preventDefault();
+    setRegularizeModal((prev) => ({ ...prev, saving: true, error: '' }));
+    try {
+      await api.regularizeAttendance({
+        name: regularizeModal.name,
+        branch_id: regularizeModal.companyId,
+        date: regularizeModal.date,
+        checkin_time: regularizeModal.checkinTime,
+        checkout_time: regularizeModal.checkoutTime,
+        day_status: regularizeModal.dayStatus
+      });
+      const updatedName = regularizeModal.name;
+      const updatedComp = regularizeModal.companyId;
+      setRegularizeModal((prev) => ({ ...prev, open: false, saving: false }));
+      await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      if (selectedAttendanceDate === todayIso) {
+        await loadDashboardData();
+      if (selectedAttendanceDate !== todayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      }
+      }
+      if (memberHistoryModal.open && memberHistoryModal.name === updatedName) {
+        await openMemberHistoryModal(
+          { name: updatedName, company_id: updatedComp, branch_name: memberHistoryModal.branchName },
+          memberHistoryModal.month,
+          memberHistoryModal.year
+        );
+      }
+    } catch (err) {
+      setRegularizeModal((prev) => ({ ...prev, saving: false, error: err.message || 'Failed to update record.' }));
+    }
+  };
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -236,9 +379,11 @@ export default function UnifiedAdminPanel() {
 
   // Modals
   const [modalImage, setModalImage] = useState(null);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [attendanceSuccessModal, setAttendanceSuccessModal] = useState(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsAlert, setSettingsAlert] = useState({ text: '', type: '' });
+  const [settingsSubTab, setSettingsSubTab] = useState('shift'); // 'shift' | 'kiosk' | 'security'
 
   // Auto-dismiss attendance success popup after 3.8s
   useEffect(() => {
@@ -259,6 +404,13 @@ export default function UnifiedAdminPanel() {
     check_out_time: '18:30',
     required_hours: '7.0',
     leaves_per_month: '2',
+    grace_minutes: 30,
+    half_day_min_hours: '3.5',
+    min_checkout_cooldown: 15,
+    strict_half_day_lock: false,
+    missed_checkout_rule: 'half_day',
+    block_after_shift_end: true,
+    bypass_geofence_admin_kiosk: true,
     latitude: '',
     longitude: '',
     geofence_radius: 100,
@@ -325,6 +477,13 @@ export default function UnifiedAdminPanel() {
           check_out_time: (s['Check Out Time'] || '18:30:00').substring(0, 5),
           required_hours: String(s['Required Hours'] || '7.0'),
           leaves_per_month: String(s['Leaves Per Month'] || '2'),
+          grace_minutes: s['Grace Minutes'] != null ? Number(s['Grace Minutes']) : 30,
+          half_day_min_hours: String(s['Half Day Min Hours'] || '3.5'),
+          min_checkout_cooldown: s['Min Checkout Cooldown'] != null ? Number(s['Min Checkout Cooldown']) : 15,
+          strict_half_day_lock: Boolean(s['Strict Half Day Lock']),
+          missed_checkout_rule: s['Missed Checkout Rule'] || 'half_day',
+          block_after_shift_end: s['Block After Shift End'] == null ? true : Boolean(s['Block After Shift End']),
+          bypass_geofence_admin_kiosk: s['Bypass Geofence Admin Kiosk'] == null ? true : Boolean(s['Bypass Geofence Admin Kiosk']),
           latitude: s['Latitude'] != null ? String(s['Latitude']) : '',
           longitude: s['Longitude'] != null ? String(s['Longitude']) : '',
           geofence_radius: s['Geofence Radius'] != null ? Number(s['Geofence Radius']) : 100,
@@ -415,7 +574,19 @@ export default function UnifiedAdminPanel() {
     };
   }, [showAddUserModal]);
 
-  // Mark Attendance Capture
+  // Mark Attendance Capture (includes non-blocking GPS coords for Reception Kiosk)
+  const getAdminCoordinates = () => new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 4000, maximumAge: 60000 }
+    );
+  });
+
   const handleCaptureAttendance = async () => {
     if (!videoRef.current || !canvasRef.current || isProcessing) return;
 
@@ -432,7 +603,8 @@ export default function UnifiedAdminPanel() {
     const imageData = canvas.toDataURL('image/jpeg', 0.80);
 
     try {
-      const result = await api.scanKiosk(imageData, '');
+      const coords = await getAdminCoordinates();
+      const result = await api.scanKiosk(imageData, '', coords);
       setWebcamStatus(result.message || 'Action completed');
       if (result.name && result.name !== 'Unknown') {
         setRecognizedName(`✓ Recognized: ${result.name}`);
@@ -446,11 +618,14 @@ export default function UnifiedAdminPanel() {
           name: result.name,
           type: isCheckout ? 'checkout' : isCompleted || isBlocked ? 'info' : 'checkin',
           time: timeVal,
-          statusBadge: isBlocked ? 'Scan Cooldown' : isCompleted ? 'Attendance Completed' : isCheckout ? 'Check-Out Recorded' : (result.day_status || 'Check-In Recorded'),
+          statusBadge: isBlocked ? 'Checkout Locked / Cooldown' : isCompleted ? 'Attendance Completed' : isCheckout ? 'Check-Out Recorded' : (result.day_status || 'Check-In Recorded'),
           message: result.message || 'Biometric attendance verified successfully!'
         });
       }
       await loadDashboardData();
+      if (selectedAttendanceDate !== todayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      }
     } catch (err) {
       setWebcamError(err.message || 'Error processing image.');
       setWebcamStatus('Recognition failed. Try again with clear lighting.');
@@ -460,10 +635,10 @@ export default function UnifiedAdminPanel() {
   };
 
   // Direct / Manual Check-In
-  const handleForceCheckin = async (name) => {
+  const handleForceCheckin = async (name, branchId = '') => {
     if (!window.confirm(`Check in ${name} now?`)) return;
     try {
-      const res = await api.forceCheckin(name);
+      const res = await api.forceCheckin(name, branchId || (selectedBranchFilter !== 'all' ? selectedBranchFilter : ''));
       const currentTime = formatTimeIST(res?.checkin_time || getLiveTimeIST());
       setAttendanceSuccessModal({
         open: true,
@@ -474,6 +649,9 @@ export default function UnifiedAdminPanel() {
         message: res?.message || `Checked in ${name} successfully!`
       });
       await loadDashboardData();
+      if (selectedAttendanceDate !== todayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      }
     } catch (err) {
       alert(err.message || 'Failed to check in student.');
     }
@@ -515,6 +693,9 @@ export default function UnifiedAdminPanel() {
       setEnrollMsg({ text: `✓ ${res.message || 'User registered successfully!'}`, isError: false });
       setEnrollName('');
       await loadDashboardData();
+      if (selectedAttendanceDate !== todayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      }
       setTimeout(() => {
         setShowAddUserModal(false);
         setEnrollMsg({ text: '', isError: false });
@@ -532,16 +713,19 @@ export default function UnifiedAdminPanel() {
     try {
       await api.deleteStudent(name);
       await loadDashboardData();
+      if (selectedAttendanceDate !== todayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      }
     } catch (err) {
       alert(err.message || 'Failed to delete user.');
     }
   };
 
   // Force Checkout
-  const handleForceCheckout = async (name) => {
+  const handleForceCheckout = async (name, branchId = '') => {
     if (!window.confirm(`Force check-out for ${name} now?`)) return;
     try {
-      const res = await api.forceCheckout(name);
+      const res = await api.forceCheckout(name, branchId || (selectedBranchFilter !== 'all' ? selectedBranchFilter : ''));
       const currentTime = formatTimeIST(res?.checkout_time || getLiveTimeIST());
       setAttendanceSuccessModal({
         open: true,
@@ -552,6 +736,9 @@ export default function UnifiedAdminPanel() {
         message: res?.message || `Checked out ${name} successfully!`
       });
       await loadDashboardData();
+      if (selectedAttendanceDate !== todayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      }
     } catch (err) {
       alert(err.message || 'Failed to force checkout.');
     }
@@ -629,9 +816,11 @@ export default function UnifiedAdminPanel() {
     );
   };
 
-  // Save Settings Modal
+  // Save Shift & Policy Settings Tab
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    setSettingsSaving(true);
+    setSettingsAlert({ text: '', type: '' });
     try {
       await api.updateCompanySettings({
         address: companyInfo.address,
@@ -641,6 +830,13 @@ export default function UnifiedAdminPanel() {
         check_out_time: companyInfo.check_out_time,
         required_hours: companyInfo.required_hours,
         leaves_per_month: companyInfo.leaves_per_month,
+        grace_minutes: companyInfo.grace_minutes,
+        half_day_min_hours: companyInfo.half_day_min_hours,
+        min_checkout_cooldown: companyInfo.min_checkout_cooldown,
+        strict_half_day_lock: companyInfo.strict_half_day_lock,
+        missed_checkout_rule: companyInfo.missed_checkout_rule,
+        block_after_shift_end: companyInfo.block_after_shift_end,
+        bypass_geofence_admin_kiosk: companyInfo.bypass_geofence_admin_kiosk,
         latitude: companyInfo.latitude,
         longitude: companyInfo.longitude,
         geofence_radius: companyInfo.geofence_radius,
@@ -659,20 +855,25 @@ export default function UnifiedAdminPanel() {
         });
       }
 
-      setShowSettingsModal(false);
       await loadDashboardData();
-      alert("Settings updated successfully!");
+      if (selectedAttendanceDate !== todayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate, selectedBranchFilter);
+      }
+      setSettingsAlert({ text: 'Shift timings, attendance rules & security settings saved successfully.', type: 'success' });
     } catch (err) {
-      alert(err.message || "Failed to update settings");
+      setSettingsAlert({ text: err.message || 'Failed to update settings.', type: 'error' });
+    } finally {
+      setSettingsSaving(false);
     }
   };
 
   // Download Excel
-  const handleDownloadExcel = async () => {
+  const handleDownloadExcel = async (m, y) => {
+    const targetMonth = typeof m === 'number' ? m : exportMonth;
+    const targetYear = typeof y === 'number' ? y : exportYear;
     setDownloading(true);
     try {
-      const now = new Date();
-      await api.downloadExcel(now.getMonth() + 1, now.getFullYear());
+      await api.downloadExcel(targetMonth, targetYear, selectedBranchFilter);
     } catch (err) {
       alert(err.message || 'Failed to download attendance Excel.');
     } finally {
@@ -686,12 +887,31 @@ export default function UnifiedAdminPanel() {
   const roster = todayData?.roster || [];
   const fullDayCount = roster.filter(r => r.day_status === 'Full Day').length;
 
-  // Filter roster by search & filter
+  // Attendance tab active dataset (Today or selected previous date)
+  const activeAttData = dateRosterData || todayData;
+  const attRoster = activeAttData?.roster || [];
+  const attMissedCount = attRoster.filter(r => r.checkout_status === 'Missed Checkout').length;
+  const attHalfDayCount = attRoster.filter(r => r.day_status === 'Half Day').length;
+  const attPresentCount = activeAttData?.summary?.present_today ?? attRoster.filter(r => r.status === 'Present').length;
+  const attAbsentCount = activeAttData?.summary?.absent_today ?? (attRoster.length - attPresentCount);
+
+  // Filter Overview roster (search + all/present/absent)
   const filteredRoster = roster.filter(r => {
     const matchesSearch = r.name.toLowerCase().includes(searchQuery.toLowerCase());
     if (activeFilter === 'present') return matchesSearch && r.status === 'Present';
     if (activeFilter === 'absent') return matchesSearch && r.status !== 'Present';
     return matchesSearch;
+  });
+
+  // Filter Attendance Tab roster (supports half_day & missed_checkout filters too)
+  const filteredAttendanceRoster = attRoster.filter(r => {
+    const matchesSearch = r.name.toLowerCase().includes(searchQuery.toLowerCase());
+    if (!matchesSearch) return false;
+    if (activeFilter === 'present') return r.status === 'Present';
+    if (activeFilter === 'half_day') return r.day_status === 'Half Day';
+    if (activeFilter === 'missed_checkout') return r.checkout_status === 'Missed Checkout';
+    if (activeFilter === 'absent') return r.status !== 'Present';
+    return true;
   });
 
   // ==========================================================================
@@ -989,8 +1209,8 @@ export default function UnifiedAdminPanel() {
 
           {!isMasterAdmin && (
             <button
-              className="nav-item"
-              onClick={() => { setShowSettingsModal(true); setMobileMenuOpen(false); }}
+              className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+              onClick={() => { setActiveTab('settings'); setSidebarCollapsed(true); setMobileMenuOpen(false); setSettingsAlert({ text: '', type: '' }); }}
               title="Shift Settings"
             >
               <ShiftSettingsIcon size={20} />
@@ -1033,6 +1253,7 @@ export default function UnifiedAdminPanel() {
               {activeTab === 'mark-attendance' && 'Face Recognition Kiosk'}
               {activeTab === 'records' && 'Student Records & Management'}
               {activeTab === 'payroll' && 'Payroll & Compensation'}
+              {activeTab === 'settings' && 'Shift & Policy Settings'}
             </h1>
           </div>
 
@@ -1056,8 +1277,8 @@ export default function UnifiedAdminPanel() {
 
             <div
               className="tenant-avatar"
-              style={{ width: '38px', height: '38px', fontSize: '0.95rem', cursor: 'pointer' }}
-              onClick={() => setShowSettingsModal(true)}
+              style={{ width: '38px', height: '38px', fontSize: '0.95rem', cursor: !isMasterAdmin ? 'pointer' : 'default' }}
+              onClick={() => { if (!isMasterAdmin) { setActiveTab('settings'); setSidebarCollapsed(true); } }}
               title="Company Settings"
             >
               {(user?.company_name || 'T')[0].toUpperCase()}
@@ -1066,7 +1287,7 @@ export default function UnifiedAdminPanel() {
         </header>
 
         {/* CONTENT BODY */}
-        <div className={`modern-content-body ${activeTab === 'payroll' ? 'payroll-page-body' : ''}`}>
+        <div className={`modern-content-body ${(activeTab === 'payroll' || activeTab === 'settings') ? 'payroll-page-body' : ''}`}>
 
           {/* ==========================================================================
               TAB 0: MULTI-BRANCH & CAMPUS NETWORK (MASTER ADMIN HUB)
@@ -1699,7 +1920,7 @@ export default function UnifiedAdminPanel() {
 
                     <button
                       className="btn-solid-primary"
-                      onClick={handleDownloadExcel}
+                      onClick={() => handleDownloadExcel()}
                       disabled={downloading}
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -2027,7 +2248,7 @@ export default function UnifiedAdminPanel() {
                           {r.allow_checkout ? (
                             <button
                               className="btn-member-action checkout"
-                              onClick={() => handleForceCheckout(r.name)}
+                              onClick={() => handleForceCheckout(r.name, r.company_id)}
                             >
                               Force Checkout
                             </button>
@@ -2036,7 +2257,7 @@ export default function UnifiedAdminPanel() {
                           ) : (
                             <button
                               className="btn-member-action checkin"
-                              onClick={() => handleForceCheckin(r.name)}
+                              onClick={() => handleForceCheckin(r.name, r.company_id)}
                             >
                               Check In
                             </button>
@@ -2057,7 +2278,7 @@ export default function UnifiedAdminPanel() {
           )}
 
           {/* ==========================================================================
-              TAB 2: ATTENDANCE FULL ROSTER VIEW
+              TAB 2: ATTENDANCE FULL ROSTER & PREVIOUS-DATE REGULARIZATION VIEW
               ========================================================================== */}
           {activeTab === 'attendance' && (
             <div>
@@ -2092,18 +2313,106 @@ export default function UnifiedAdminPanel() {
                 </div>
               )}
 
+              {/* Date Navigation & Any-Month Excel Export Bar */}
+              <div className="payroll-filter-bar" style={{ marginBottom: '16px' }}>
+                <div className="payroll-controls-left">
+                  <div className="payroll-control-group">
+                    <label className="payroll-control-label">Date:</label>
+                    <input
+                      type="date"
+                      className="payroll-input"
+                      max={todayIso}
+                      value={selectedAttendanceDate}
+                      onChange={(e) => {
+                        const nextDate = e.target.value || todayIso;
+                        setSelectedAttendanceDate(nextDate);
+                        loadAttendanceForDate(nextDate, selectedBranchFilter);
+                      }}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`btn-outline roster-filter-btn ${selectedAttendanceDate === todayIso ? 'roster-filter-all active' : ''}`}
+                    onClick={() => {
+                      setSelectedAttendanceDate(todayIso);
+                      loadAttendanceForDate(todayIso, selectedBranchFilter);
+                    }}
+                  >
+                    Today
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`btn-outline roster-filter-btn ${selectedAttendanceDate === yesterdayIso ? 'roster-filter-all active' : ''}`}
+                    onClick={() => {
+                      setSelectedAttendanceDate(yesterdayIso);
+                      loadAttendanceForDate(yesterdayIso, selectedBranchFilter);
+                    }}
+                  >
+                    Yesterday
+                  </button>
+                </div>
+
+                <div className="payroll-controls-right">
+                  <div className="payroll-control-group">
+                    <CustomPayrollSelect
+                      minWidth="125px"
+                      value={exportMonth}
+                      onChange={(m) => setExportMonth(m)}
+                      options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => ({
+                        value: m,
+                        label: getMonthName(m)
+                      }))}
+                    />
+                    <CustomPayrollSelect
+                      minWidth="85px"
+                      value={exportYear}
+                      onChange={(y) => setExportYear(y)}
+                      options={[2024, 2025, 2026, 2027].map(y => ({
+                        value: y,
+                        label: String(y)
+                      }))}
+                    />
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      disabled={downloading}
+                      onClick={() => handleDownloadExcel(exportMonth, exportYear)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="7 10 12 15 17 10" />
+                        <line x1="12" y1="15" x2="12" y2="3" />
+                      </svg>
+                      {downloading ? 'Exporting...' : 'Export Excel'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="modern-card">
                 <div className="card-header-flex roster-header-flex">
                   <div>
-                    <h3 className="card-title">Live Attendance Roster</h3>
-                    <p className="card-subtitle">Real-time contactless check-in/out records for today</p>
+                    <h3 className="card-title">
+                      {selectedAttendanceDate === todayIso
+                        ? 'Live Attendance Roster (Today)'
+                        : `Attendance Roster — ${activeAttData?.date || selectedAttendanceDate}`}
+                    </h3>
+                    <p className="card-subtitle">
+                      Click any member name for monthly history or use Regularize to update check-in/out times
+                      {dateLoading ? ' • Refreshing...' : ''}
+                    </p>
                   </div>
 
                   <div className="filter-buttons-group">
                     {[
-                      { key: 'all', label: `All (${roster.length})`, variant: 'roster-filter-all' },
-                      { key: 'present', label: `Present (${presentStudents})`, variant: 'roster-filter-present' },
-                      { key: 'absent', label: `Absent (${absentStudents})`, variant: 'roster-filter-absent' }
+                      { key: 'all', label: `All (${attRoster.length})`, variant: 'roster-filter-all' },
+                      { key: 'present', label: `Present (${attPresentCount})`, variant: 'roster-filter-present' },
+                      { key: 'half_day', label: `Half Day (${attHalfDayCount})`, variant: 'roster-filter-all' },
+                      { key: 'missed_checkout', label: `Missed Checkout (${attMissedCount})`, variant: 'roster-filter-absent' },
+                      { key: 'absent', label: `Absent (${attAbsentCount})`, variant: 'roster-filter-absent' }
                     ].map((f) => (
                       <button
                         key={f.key}
@@ -2121,25 +2430,30 @@ export default function UnifiedAdminPanel() {
                   <table className="roster-table">
                     <thead>
                       <tr>
-                        <th>Student Name</th>
+                        <th>Student / Employee</th>
                         <th>Check-In</th>
                         <th>Check-Out</th>
                         <th>Status</th>
                         <th>Hours Worked</th>
                         <th>Photo Proof</th>
-                        <th>Shift Category</th>
+                        <th>Day Category</th>
                         <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredRoster.map((r) => (
-                        <tr key={r.name}>
+                      {filteredAttendanceRoster.map((r) => (
+                        <tr key={`${r.company_id || 'hq'}_${r.name}`}>
                           <td>
-                            <div className="member-cell">
+                            <div
+                              className="member-cell"
+                              style={{ cursor: 'pointer' }}
+                              title="View monthly attendance history"
+                              onClick={() => openMemberHistoryModal(r)}
+                            >
                               <div className="avatar">{r.name[0]}</div>
                               <div>
-                                <div className="name">{r.name}</div>
-                                <div className="sub">{user?.company_name}</div>
+                                <div className="name" style={{ color: '#6857DF' }}>{r.name}</div>
+                                <div className="sub">{r.branch_name || user?.company_name}</div>
                               </div>
                             </div>
                           </td>
@@ -2171,29 +2485,59 @@ export default function UnifiedAdminPanel() {
                             )}
                           </td>
                           <td>
-                            <span className="dept-pill">{r.day_status || 'Regular'}</span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                              <span className="dept-pill">
+                                {r.day_status === 'Half Day' && r.checkin_flag === 'Late'
+                                  ? 'Half Day (Late)'
+                                  : r.day_status || 'Absent'}
+                              </span>
+                              {r.checkout_status === 'Missed Checkout' && (
+                                <span style={{ fontSize: '0.70rem', fontWeight: 600, color: '#D97706' }}>
+                                  Missed Checkout
+                                </span>
+                              )}
+                              {r.checkout_status === 'Admin Regularized' && (
+                                <span style={{ fontSize: '0.70rem', fontWeight: 600, color: '#6857DF' }}>
+                                  Admin Regularized
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td>
-                            {r.allow_checkout ? (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                              {selectedAttendanceDate === todayIso && r.allow_checkout ? (
+                                <button
+                                  className="btn-table-action checkout"
+                                  onClick={() => handleForceCheckout(r.name, r.company_id)}
+                                >
+                                  Force Checkout
+                                </button>
+                              ) : selectedAttendanceDate === todayIso && !r.checkin ? (
+                                <button
+                                  className="btn-table-action checkin"
+                                  onClick={() => handleForceCheckin(r.name, r.company_id)}
+                                >
+                                  Check In
+                                </button>
+                              ) : null}
                               <button
-                                className="btn-table-action checkout"
-                                onClick={() => handleForceCheckout(r.name)}
+                                type="button"
+                                className="payroll-btn-action edit-salary"
+                                onClick={() => openRegularizeModal(r)}
                               >
-                                Force Checkout
+                                {r.checkout_status === 'Missed Checkout' ? 'Fix Checkout' : 'Regularize'}
                               </button>
-                            ) : r.checkout ? (
-                              <span style={{ color: '#10B981', fontSize: '0.82rem', fontWeight: '600' }}>✓ Completed</span>
-                            ) : (
-                              <button
-                                className="btn-table-action checkin"
-                                onClick={() => handleForceCheckin(r.name)}
-                              >
-                                Check In
-                              </button>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       ))}
+                      {filteredAttendanceRoster.length === 0 && (
+                        <tr>
+                          <td colSpan="8" style={{ textAlign: 'center', padding: '32px 0', color: '#94A3B8' }}>
+                            No records match the selected date and filter.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -2975,6 +3319,603 @@ export default function UnifiedAdminPanel() {
               </div>
             </div>
           )}
+
+          {/* ==========================================================================
+              TAB 6: SHIFT & ORGANIZATION POLICY SETTINGS (100% PAYROLL LAYOUT & TYPOGRAPHY)
+              ========================================================================== */}
+          {activeTab === 'settings' && (
+            <form id="company-settings-form" onSubmit={handleSaveSettings} className="payroll-layout-wrapper">
+              {/* Vertical Secondary Sub-Sidebar (Exact same layout & font as Payroll) */}
+              <aside className="payroll-secondary-sidebar">
+                <div className="payroll-secondary-header">
+                  <div className="payroll-sec-badge">Shift & Policy</div>
+                </div>
+
+                <nav className="payroll-secondary-nav">
+                  <button
+                    type="button"
+                    className={`payroll-sec-nav-item ${settingsSubTab === 'shift' ? 'active' : ''}`}
+                    onClick={() => setSettingsSubTab('shift')}
+                    title="Shift Timings & Attendance Rules"
+                  >
+                    <ShiftSettingsIcon size={18} />
+                    <span className="payroll-sec-label">Shift & Rules</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`payroll-sec-nav-item ${settingsSubTab === 'kiosk' ? 'active' : ''}`}
+                    onClick={() => setSettingsSubTab('kiosk')}
+                    title="Organization & Kiosk Portal"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                      <line x1="8" y1="21" x2="16" y2="21" />
+                      <line x1="12" y1="17" x2="12" y2="21" />
+                    </svg>
+                    <span className="payroll-sec-label">Org & Kiosk Portal</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`payroll-sec-nav-item ${settingsSubTab === 'security' ? 'active' : ''}`}
+                    onClick={() => setSettingsSubTab('security')}
+                    title="Geofencing & Wi-Fi IP Security"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z" />
+                      <circle cx="12" cy="10" r="3" />
+                    </svg>
+                    <span className="payroll-sec-label">Location & Wi-Fi</span>
+                  </button>
+                </nav>
+
+                <div className="payroll-secondary-footer">
+                  <div className="tenant-badge" style={{ cursor: 'default' }}>
+                    <div className="tenant-avatar" style={{ background: '#EEF2FF', color: '#6857DF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {(user?.company_name || 'A')[0].toUpperCase()}
+                    </div>
+                    <div className="tenant-info">
+                      <div className="name">{user?.branch_name || user?.company_name || 'Workspace'}</div>
+                      <div className="role">{formatShiftTime(companyInfo.check_in_time)} – {formatShiftTime(companyInfo.check_out_time)}</div>
+                    </div>
+                  </div>
+                </div>
+              </aside>
+
+              {/* Main Content Panel (Exact Payroll Classes, Padding, Margins & Font Sizes) */}
+              <div className="payroll-main-panel">
+                {settingsAlert.text && (
+                  <div
+                    style={{
+                      padding: '12px 18px',
+                      borderRadius: '12px',
+                      fontSize: '0.86rem',
+                      fontWeight: 500,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      background: settingsAlert.type === 'error' ? '#FEF2F2' : '#F0FDF4',
+                      border: `1px solid ${settingsAlert.type === 'error' ? '#FECACA' : '#BBF7D0'}`,
+                      color: settingsAlert.type === 'error' ? '#B91C1C' : '#15803D'
+                    }}
+                  >
+                    <span>{settingsAlert.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSettingsAlert({ text: '', type: '' })}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 0 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
+                {/* Top Filter / Quick Shift Controls Bar (Identical to Payroll Bar) */}
+                <div className="payroll-filter-bar">
+                  <div className="payroll-controls-left">
+                    <div className="payroll-control-group">
+                      <label className="payroll-control-label">Shift Start:</label>
+                      <input
+                        type="time"
+                        className="payroll-input"
+                        value={companyInfo.check_in_time}
+                        onChange={(e) => setCompanyInfo({ ...companyInfo, check_in_time: e.target.value })}
+                        required
+                      />
+                    </div>
+
+                    <div className="payroll-control-group">
+                      <label className="payroll-control-label">Shift End:</label>
+                      <input
+                        type="time"
+                        className="payroll-input"
+                        value={companyInfo.check_out_time}
+                        onChange={(e) => setCompanyInfo({ ...companyInfo, check_out_time: e.target.value })}
+                        required
+                      />
+                    </div>
+
+                    <div className="payroll-control-group">
+                      <label className="payroll-control-label">Required Hrs:</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="1"
+                        max="24"
+                        className="payroll-input"
+                        style={{ width: '70px' }}
+                        value={companyInfo.required_hours}
+                        onChange={(e) => setCompanyInfo({ ...companyInfo, required_hours: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="payroll-controls-right">
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => { loadDashboardData(); setSettingsAlert({ text: '', type: '' }); }}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-solid-primary"
+                      disabled={settingsSaving}
+                    >
+                      {settingsSaving ? 'Saving...' : 'Save Changes'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Top 4 KPI Cards (Exact Payroll Proportions) */}
+                <div className="payroll-kpi-grid">
+                  <div className="payroll-kpi-card">
+                    <div className="payroll-kpi-info">
+                      <span className="payroll-kpi-label">Daily Shift Target</span>
+                      <span className="payroll-kpi-val">{companyInfo.required_hours || '8.0'} hrs</span>
+                    </div>
+                  </div>
+
+                  <div className="payroll-kpi-card">
+                    <div className="payroll-kpi-info">
+                      <span className="payroll-kpi-label">Half-Day / Grace</span>
+                      <span className="payroll-kpi-val">{companyInfo.half_day_min_hours || '3.5'}h / {companyInfo.grace_minutes ?? 30}m</span>
+                    </div>
+                  </div>
+
+                  <div className="payroll-kpi-card">
+                    <div className="payroll-kpi-info">
+                      <span className="payroll-kpi-label">Paid Leaves / Month</span>
+                      <span className="payroll-kpi-val">{companyInfo.leaves_per_month || '2'} Days</span>
+                    </div>
+                  </div>
+
+                  <div className="payroll-kpi-card">
+                    <div className="payroll-kpi-info">
+                      <span className="payroll-kpi-label">Security Policy</span>
+                      <div>
+                        <span className={`payroll-status-badge ${companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'approved' : 'calculated'}`}>
+                          {companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'Enforced' : 'Standard'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SUB-TAB 1: SHIFT & ATTENDANCE POLICY TABLE */}
+                {settingsSubTab === 'shift' && (
+                  <div className="modern-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">Attendance Rules & Policy Matrix (7)</h3>
+                        <p className="card-subtitle">
+                          Automated check-in, half-day threshold, cooldown & missed check-out rules for {formatShiftTime(companyInfo.check_in_time)} – {formatShiftTime(companyInfo.check_out_time)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table payroll-table">
+                        <thead>
+                          <tr>
+                            <th>Policy Rule</th>
+                            <th>Behavior Description</th>
+                            <th style={{ textAlign: 'right' }}>Setting</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>Paid Leaves / Month</strong></td>
+                            <td style={{ color: '#64748B' }}>Monthly paid leave balance allocated per member</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                max="31"
+                                className="payroll-input"
+                                style={{ width: '90px' }}
+                                value={companyInfo.leaves_per_month}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, leaves_per_month: e.target.value })}
+                                required
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Late Grace Period (Mins)</strong></td>
+                            <td style={{ color: '#64748B' }}>Minutes allowed after shift start before check-in locks as Half Day</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                max="360"
+                                className="payroll-input"
+                                style={{ width: '90px' }}
+                                value={companyInfo.grace_minutes}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, grace_minutes: Number(e.target.value) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Half-Day Min Hours</strong></td>
+                            <td style={{ color: '#64748B' }}>Minimum hours required to qualify as Half Day (below this = Short Attendance / 0 Pay)</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="0.5"
+                                max="12"
+                                className="payroll-input"
+                                style={{ width: '90px' }}
+                                value={companyInfo.half_day_min_hours}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, half_day_min_hours: e.target.value })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Check-Out Cooldown (Mins)</strong></td>
+                            <td style={{ color: '#64748B' }}>Minimum gap after check-in to prevent accidental double-scan check-outs</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="number"
+                                min="0"
+                                max="480"
+                                className="payroll-input"
+                                style={{ width: '90px' }}
+                                value={companyInfo.min_checkout_cooldown}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, min_checkout_cooldown: Number(e.target.value) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>If Check-Out Missed</strong></td>
+                            <td style={{ color: '#64748B' }}>Automatic fallback grade when check-out is missing after day ends</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="205px"
+                                value={companyInfo.missed_checkout_rule || 'half_day'}
+                                options={[
+                                  { value: 'half_day', label: 'Mark Half Day (0.5 Pay)' },
+                                  { value: 'absent', label: 'Mark Pending / Absent (0)' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, missed_checkout_rule: val })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Strict Half-Day Lock</strong></td>
+                            <td style={{ color: '#64748B' }}>Lock biometric check-out with countdown until Half-Day Min Hours finish</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="150px"
+                                value={companyInfo.strict_half_day_lock ? 'locked' : 'cooldown'}
+                                options={[
+                                  { value: 'cooldown', label: 'Cooldown Only' },
+                                  { value: 'locked', label: 'Timer Locked' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, strict_half_day_lock: val === 'locked' })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>After-Shift Check-In Cutoff</strong></td>
+                            <td style={{ color: '#64748B' }}>Block new biometric check-ins once shift window closes</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="150px"
+                                value={companyInfo.block_after_shift_end ? 'block' : 'allow'}
+                                options={[
+                                  { value: 'block', label: 'Block After Shift' },
+                                  { value: 'allow', label: 'Allow Anytime' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, block_after_shift_end: val === 'block' })}
+                              />
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* SUB-TAB 2: ORGANIZATION & KIOSK PORTAL TABLE */}
+                {settingsSubTab === 'kiosk' && (
+                  <div className="modern-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">Organization Profile & Kiosk Portal (5)</h3>
+                        <p className="card-subtitle">Manage tenant contact metadata, dedicated kiosk link slug, and 6-digit access code</p>
+                      </div>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table payroll-table">
+                        <thead>
+                          <tr>
+                            <th>Field</th>
+                            <th>Details</th>
+                            <th style={{ textAlign: 'right' }}>Value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>Office / Campus Address</strong></td>
+                            <td style={{ color: '#64748B' }}>Primary location address displayed on tenant records</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="text"
+                                className="payroll-input"
+                                style={{ width: '280px', textAlign: 'left' }}
+                                value={companyInfo.address}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, address: e.target.value })}
+                                placeholder="Enter full address"
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Contact Phone</strong></td>
+                            <td style={{ color: '#64748B' }}>Administrator or reception support phone number</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="text"
+                                className="payroll-input"
+                                style={{ width: '220px', textAlign: 'left' }}
+                                value={companyInfo.contact}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, contact: e.target.value })}
+                                placeholder="+91 98765 43210"
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Support Email</strong></td>
+                            <td style={{ color: '#64748B' }}>Official email for organization notifications</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="email"
+                                className="payroll-input"
+                                style={{ width: '220px', textAlign: 'left' }}
+                                value={companyInfo.email}
+                                onChange={(e) => setCompanyInfo({ ...companyInfo, email: e.target.value })}
+                                placeholder="admin@company.com"
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Dedicated Kiosk URL Slug</strong></td>
+                            <td style={{ color: '#64748B' }}>Public portal link: <code style={{ color: '#6857DF' }}>/kiosk/{kioskInfo.slug || 'org'}</code></td>
+                            <td style={{ textAlign: 'right' }}>
+                              <input
+                                type="text"
+                                className="payroll-input"
+                                style={{ width: '220px', textAlign: 'left' }}
+                                value={kioskInfo.slug}
+                                onChange={(e) => setKioskInfo({ ...kioskInfo, slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '') })}
+                                placeholder="your-org"
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Kiosk PIN (6 Digits)</strong></td>
+                            <td style={{ color: '#64748B' }}>Access code shared with tablets and member self-signup</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="text"
+                                  maxLength="6"
+                                  className="payroll-input"
+                                  style={{ width: '130px', letterSpacing: '2px' }}
+                                  value={kioskInfo.kiosk_pin}
+                                  onChange={(e) => setKioskInfo({ ...kioskInfo, kiosk_pin: e.target.value.replace(/\D/g, '') })}
+                                  placeholder="123456"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleRegeneratePin}
+                                  disabled={regeneratingPin}
+                                  className="payroll-btn-action edit-salary"
+                                >
+                                  {regeneratingPin ? '...' : 'Regen'}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* SUB-TAB 3: LOCATION & WI-FI SECURITY TABLE */}
+                {settingsSubTab === 'security' && (
+                  <div className="modern-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">Geofencing & Office Wi-Fi Lock (6)</h3>
+                        <p className="card-subtitle">
+                          GPS perimeter & IP verification rules {adminLocMsg ? `• ✓ ${adminLocMsg}` : ''}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleDetectAdminLocation}
+                        disabled={detectingAdminLoc}
+                        className="btn-outline"
+                      >
+                        {detectingAdminLoc ? 'Detecting GPS...' : 'Detect Current Location'}
+                      </button>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table payroll-table">
+                        <thead>
+                          <tr>
+                            <th>Security Rule</th>
+                            <th>Policy Details</th>
+                            <th style={{ textAlign: 'right' }}>Configuration</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>GPS Geofencing Check</strong></td>
+                            <td style={{ color: '#64748B' }}>Reject member scans outside registered office/campus radius</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="150px"
+                                value={companyInfo.geofence_enabled ? 1 : 0}
+                                options={[
+                                  { value: 0, label: 'Disabled' },
+                                  { value: 1, label: 'Enforced' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, geofence_enabled: Boolean(val) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Office Coordinates (Lat / Lng)</strong></td>
+                            <td style={{ color: '#64748B' }}>Center GPS coordinates for perimeter calculation</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="text"
+                                  className="payroll-input"
+                                  style={{ width: '125px' }}
+                                  value={companyInfo.latitude || ''}
+                                  onChange={(e) => setCompanyInfo({ ...companyInfo, latitude: e.target.value })}
+                                  placeholder="Latitude"
+                                />
+                                <input
+                                  type="text"
+                                  className="payroll-input"
+                                  style={{ width: '125px' }}
+                                  value={companyInfo.longitude || ''}
+                                  onChange={(e) => setCompanyInfo({ ...companyInfo, longitude: e.target.value })}
+                                  placeholder="Longitude"
+                                />
+                              </div>
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Allowed Perimeter Radius</strong></td>
+                            <td style={{ color: '#64748B' }}>Maximum permitted GPS radius around coordinates</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="195px"
+                                value={Number(companyInfo.geofence_radius || 100)}
+                                options={[
+                                  { value: 50, label: '50m (Strict Building)' },
+                                  { value: 100, label: '100m (Standard)' },
+                                  { value: 250, label: '250m (Large Office)' },
+                                  { value: 500, label: '500m (Large Campus)' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, geofence_radius: Number(val) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Admin Reception Kiosk GPS</strong></td>
+                            <td style={{ color: '#64748B' }}>Allow desktop Admin Kiosk tab without GPS while keeping Member phones strict</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="165px"
+                                value={companyInfo.bypass_geofence_admin_kiosk !== false ? 1 : 0}
+                                options={[
+                                  { value: 1, label: 'Skip on Admin Tab' },
+                                  { value: 0, label: 'Require Everywhere' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, bypass_geofence_admin_kiosk: Boolean(val) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Office Wi-Fi IP Lock</strong></td>
+                            <td style={{ color: '#64748B' }}>Allow punches only from authorized office broadband IP</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <CustomPayrollSelect
+                                minWidth="150px"
+                                value={companyInfo.ip_verification_enabled ? 1 : 0}
+                                options={[
+                                  { value: 0, label: 'Disabled' },
+                                  { value: 1, label: 'Enforced' }
+                                ]}
+                                onChange={(val) => setCompanyInfo({ ...companyInfo, ip_verification_enabled: Boolean(val) })}
+                              />
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td><strong>Authorized Public IP</strong></td>
+                            <td style={{ color: '#64748B' }}>
+                              {companyInfo.current_detected_ip
+                                ? <>Detected: <strong style={{ fontFamily: 'monospace', color: '#0F172A' }}>{companyInfo.current_detected_ip}</strong></>
+                                : 'Authorized IPv4 / CIDR address'}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                <input
+                                  type="text"
+                                  className="payroll-input"
+                                  style={{ width: '165px', textAlign: 'left' }}
+                                  value={companyInfo.office_ip || ''}
+                                  onChange={(e) => setCompanyInfo({ ...companyInfo, office_ip: e.target.value })}
+                                  placeholder="e.g. 103.21.124.89"
+                                />
+                                {companyInfo.current_detected_ip && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCompanyInfo({ ...companyInfo, office_ip: companyInfo.current_detected_ip, ip_verification_enabled: true })}
+                                    className="payroll-btn-action edit-salary"
+                                  >
+                                    Use My IP
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </form>
+          )}
         </div>
       </main>
 
@@ -3060,350 +4001,6 @@ export default function UnifiedAdminPanel() {
                   disabled={enrollCapturing || !enrollName.trim()}
                 >
                   {enrollCapturing ? 'Processing Burst...' : 'Start 20-Frame Capture'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ==========================================================================
-          MODAL 2: SHIFT SETTINGS & COMPANY POLICY
-          ========================================================================== */}
-      {showSettingsModal && (
-        <div className="modern-modal-overlay" onClick={() => setShowSettingsModal(false)}>
-          <div className="modern-modal-dialog" onClick={(e) => e.stopPropagation()}>
-            <div className="card-header-flex">
-              <div>
-                <h3 className="card-title">Company & Shift Configuration</h3>
-                <p className="card-subtitle">Set check-in windows, required hours & tenant contact</p>
-              </div>
-              <button
-                className="icon-btn"
-                style={{ width: '32px', height: '32px' }}
-                onClick={() => setShowSettingsModal(false)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveSettings}>
-              <div className="modal-form-grid-2">
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Shift Start (HH:MM):
-                  </label>
-                  <input
-                    type="time"
-                    value={companyInfo.check_in_time}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, check_in_time: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Shift End (HH:MM):
-                  </label>
-                  <input
-                    type="time"
-                    value={companyInfo.check_out_time}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, check_out_time: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              <div className="modal-form-grid-2">
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Required Hours / Day:
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={companyInfo.required_hours}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, required_hours: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Leaves Allowed / Month:
-                  </label>
-                  <input
-                    type="number"
-                    value={companyInfo.leaves_per_month}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, leaves_per_month: e.target.value })}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                  Office Address:
-                </label>
-                <input
-                  type="text"
-                  value={companyInfo.address}
-                  onChange={(e) => setCompanyInfo({ ...companyInfo, address: e.target.value })}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                />
-              </div>
-
-              <div className="modal-form-grid-2" style={{ marginBottom: '18px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Contact Phone:
-                  </label>
-                  <input
-                    type="text"
-                    value={companyInfo.contact}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, contact: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                    Support Email:
-                  </label>
-                  <input
-                    type="email"
-                    value={companyInfo.email}
-                    onChange={(e) => setCompanyInfo({ ...companyInfo, email: e.target.value })}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #E2E8F0', outline: 'none' }}
-                  />
-                </div>
-              </div>
-
-              {/* Dedicated Kiosk Portal Configuration */}
-              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
-                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#EEF2FF', color: '#6857DF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                      <line x1="8" y1="21" x2="16" y2="21" />
-                      <line x1="12" y1="17" x2="12" y2="21" />
-                    </svg>
-                  </div>
-                  Reception / Kiosk Portal Configuration
-                </div>
-                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 12px 0' }}>
-                  Custom URL slug and 6-digit access code for front-desk attendance tablets or employee kiosks.
-                </p>
-
-                <div className="modal-form-grid-2">
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Kiosk URL Slug:
-                    </label>
-                    <div style={{ display: 'flex', alignItems: 'center', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '0 10px', height: '38px' }}>
-                      <span style={{ fontSize: '0.78rem', color: '#94A3B8', fontWeight: 500, marginRight: '4px' }}>/kiosk/</span>
-                      <input
-                        type="text"
-                        value={kioskInfo.slug}
-                        onChange={(e) => setKioskInfo({ ...kioskInfo, slug: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '') })}
-                        style={{ width: '100%', border: 'none', outline: 'none', fontSize: '0.84rem', fontWeight: '600', color: '#1E293B', padding: 0 }}
-                        placeholder="your-org"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Kiosk PIN (6 Digits):
-                    </label>
-                    <div style={{ display: 'flex', gap: '6px', height: '38px' }}>
-                      <input
-                        type="text"
-                        maxLength="6"
-                        value={kioskInfo.kiosk_pin}
-                        onChange={(e) => setKioskInfo({ ...kioskInfo, kiosk_pin: e.target.value.replace(/\D/g, '') })}
-                        style={{ flex: 1, padding: '6px 12px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', letterSpacing: '3px', fontWeight: '400', fontSize: '0.92rem' }}
-                        placeholder="123456"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleRegeneratePin}
-                        disabled={regeneratingPin}
-                        className="btn-outline"
-                        style={{ padding: '0 10px', fontSize: '0.74rem', whiteSpace: 'nowrap', height: '100%' }}
-                        title="Generate random PIN"
-                      >
-                        {regeneratingPin ? '...' : 'Regen'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Office Geofencing Configuration */}
-              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
-                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#F0FDF4', color: '#16A34A', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 2a8 8 0 0 0-8 8c0 5.25 8 12 8 12s8-6.75 8-12a8 8 0 0 0-8-8z"></path>
-                      <circle cx="12" cy="10" r="3"></circle>
-                    </svg>
-                  </div>
-                  Office Geofencing (100% Free GPS)
-                </div>
-                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 10px 0' }}>
-                  Prevent punches from home. Employees outside your office perimeter will be rejected automatically.
-                </p>
-
-                <div style={{ marginBottom: '10px' }}>
-                  <button
-                    type="button"
-                    onClick={handleDetectAdminLocation}
-                    disabled={detectingAdminLoc}
-                    className="btn-outline"
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '7px 12px', fontSize: '0.80rem', fontWeight: '600', color: '#4F46E5', borderColor: '#C7D2FE', background: '#EEF2FF' }}
-                  >
-                    {detectingAdminLoc ? 'Acquiring GPS...' : '📍 Detect My Current Office Location'}
-                  </button>
-                  {adminLocMsg && (
-                    <div style={{ fontSize: '0.74rem', color: '#16A34A', fontWeight: '600', marginTop: '4px' }}>
-                      ✓ {adminLocMsg}
-                    </div>
-                  )}
-                </div>
-
-                <div className="modal-form-grid-2">
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Office Latitude:
-                    </label>
-                    <input
-                      type="text"
-                      value={companyInfo.latitude || ''}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, latitude: e.target.value })}
-                      placeholder="e.g. 18.5204303"
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Office Longitude:
-                    </label>
-                    <input
-                      type="text"
-                      value={companyInfo.longitude || ''}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, longitude: e.target.value })}
-                      placeholder="e.g. 73.8567437"
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
-                    />
-                  </div>
-                </div>
-
-                <div className="modal-form-grid-2" style={{ marginTop: '10px' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Allowed Perimeter Radius:
-                    </label>
-                    <select
-                      value={companyInfo.geofence_radius || 100}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, geofence_radius: Number(e.target.value) })}
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem', background: '#FFF' }}
-                    >
-                      <option value="50">50 meters (Strict Building)</option>
-                      <option value="100">100 meters (Standard)</option>
-                      <option value="250">250 meters</option>
-                      <option value="500">500 meters (Large Campus)</option>
-                    </select>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '6px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.80rem', color: '#334155', fontWeight: '600', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={companyInfo.geofence_enabled || false}
-                        onChange={(e) => setCompanyInfo({ ...companyInfo, geofence_enabled: e.target.checked })}
-                        style={{ width: '16px', height: '16px', accentColor: '#4F46E5', cursor: 'pointer' }}
-                      />
-                      Enforce Geofencing Check
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {/* Office Wi-Fi / IP Network Security */}
-              <div style={{ padding: '14px', background: '#F8FAFC', borderRadius: '10px', border: '1.2px solid #E2E8F0', marginBottom: '18px' }}>
-                <div style={{ fontSize: '0.86rem', fontWeight: '400', color: '#1E293B', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#EFF6FF', color: '#2563EB', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="12" r="10"></circle>
-                      <line x1="2" y1="12" x2="22" y2="12"></line>
-                      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-                    </svg>
-                  </div>
-                  Office Wi-Fi / IP Network Security
-                </div>
-                <p style={{ fontSize: '0.78rem', color: '#64748B', margin: '0 0 10px 0' }}>
-                  Optional IP lock. Only scans originating from authorized office Wi-Fi or broadband will be accepted.
-                </p>
-
-                {companyInfo.current_detected_ip && (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '6px 10px', marginBottom: '10px' }}>
-                    <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                      Current Detected IP: <strong style={{ color: '#1E293B', fontFamily: 'monospace' }}>{companyInfo.current_detected_ip}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setCompanyInfo({ ...companyInfo, office_ip: companyInfo.current_detected_ip, ip_verification_enabled: true })}
-                      style={{ padding: '4px 8px', borderRadius: '6px', background: '#EEF2FF', border: 'none', color: '#4F46E5', fontSize: '0.74rem', fontWeight: '600', cursor: 'pointer' }}
-                    >
-                      Use as Office IP
-                    </button>
-                  </div>
-                )}
-
-                <div className="modal-form-grid-2">
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.80rem', fontWeight: '600', marginBottom: '4px', color: '#64748B' }}>
-                      Authorized Office IP:
-                    </label>
-                    <input
-                      type="text"
-                      value={companyInfo.office_ip || ''}
-                      onChange={(e) => setCompanyInfo({ ...companyInfo, office_ip: e.target.value })}
-                      placeholder="e.g. 103.21.124.89 (or blank)"
-                      style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', border: '1px solid #CBD5E1', outline: 'none', fontSize: '0.84rem' }}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '6px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.80rem', color: '#334155', fontWeight: '600', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={companyInfo.ip_verification_enabled || false}
-                        onChange={(e) => setCompanyInfo({ ...companyInfo, ip_verification_enabled: e.target.checked })}
-                        style={{ width: '16px', height: '16px', accentColor: '#4F46E5', cursor: 'pointer' }}
-                      />
-                      Enforce Office Wi-Fi Lock
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  onClick={() => setShowSettingsModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-solid-primary"
-                >
-                  Save Changes
                 </button>
               </div>
             </form>
@@ -3885,6 +4482,202 @@ export default function UnifiedAdminPanel() {
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================================================
+          MODAL: REGULARIZE / EDIT ATTENDANCE (ANY DATE)
+          ========================================================================== */}
+      {regularizeModal.open && (
+        <div className="modern-modal-overlay" onClick={() => !regularizeModal.saving && setRegularizeModal((p) => ({ ...p, open: false }))}>
+          <div className="modern-modal-dialog" style={{ maxWidth: '460px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-header-flex">
+              <div>
+                <h3 className="card-title">Regularize Attendance — {regularizeModal.name}</h3>
+                <p className="card-subtitle">Date: {regularizeModal.date}</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: '32px', height: '32px' }}
+                onClick={() => !regularizeModal.saving && setRegularizeModal((p) => ({ ...p, open: false }))}
+              >
+                ✕
+              </button>
+            </div>
+
+            {regularizeModal.error && (
+              <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '8px', background: '#FEF2F2', color: '#B91C1C', fontSize: '0.82rem' }}>
+                {regularizeModal.error}
+              </div>
+            )}
+
+            <form onSubmit={handleRegularizeSubmit}>
+              <div className="modal-form-grid-2" style={{ marginBottom: '14px' }}>
+                <div>
+                  <label className="payroll-control-label" style={{ display: 'block', marginBottom: '6px' }}>Check-In Time</label>
+                  <input
+                    type="time"
+                    className="payroll-input"
+                    style={{ width: '100%', textAlign: 'left' }}
+                    value={regularizeModal.checkinTime}
+                    onChange={(e) => setRegularizeModal((p) => ({ ...p, checkinTime: e.target.value }))}
+                    disabled={regularizeModal.dayStatus === 'Absent'}
+                  />
+                </div>
+                <div>
+                  <label className="payroll-control-label" style={{ display: 'block', marginBottom: '6px' }}>Check-Out Time</label>
+                  <input
+                    type="time"
+                    className="payroll-input"
+                    style={{ width: '100%', textAlign: 'left' }}
+                    value={regularizeModal.checkoutTime}
+                    onChange={(e) => setRegularizeModal((p) => ({ ...p, checkoutTime: e.target.value }))}
+                    disabled={regularizeModal.dayStatus === 'Absent'}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '18px' }}>
+                <label className="payroll-control-label" style={{ display: 'block', marginBottom: '6px' }}>Final Day Status</label>
+                <CustomPayrollSelect
+                  minWidth="100%"
+                  value={regularizeModal.dayStatus}
+                  options={[
+                    { value: 'Full Day', label: 'Full Day (1.0 Credit)' },
+                    { value: 'Half Day', label: 'Half Day (0.5 Credit)' },
+                    { value: 'Absent', label: 'Absent (0 Credit)' }
+                  ]}
+                  onChange={(val) => setRegularizeModal((p) => ({ ...p, dayStatus: val }))}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  disabled={regularizeModal.saving}
+                  onClick={() => setRegularizeModal((p) => ({ ...p, open: false }))}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-solid-primary"
+                  disabled={regularizeModal.saving}
+                >
+                  {regularizeModal.saving ? 'Saving...' : 'Save Regularization'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================================================
+          MODAL: MEMBER MONTHLY ATTENDANCE HISTORY
+          ========================================================================== */}
+      {memberHistoryModal.open && (
+        <div className="modern-modal-overlay" onClick={() => setMemberHistoryModal((p) => ({ ...p, open: false }))}>
+          <div className="modern-modal-dialog" style={{ maxWidth: '760px', width: '94%' }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-header-flex">
+              <div>
+                <h3 className="card-title">{memberHistoryModal.name} — Monthly Attendance Log</h3>
+                <p className="card-subtitle">
+                  {memberHistoryModal.branchName ? `${memberHistoryModal.branchName} • ` : ''}
+                  {getMonthName(memberHistoryModal.month)} {memberHistoryModal.year}
+                </p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <CustomPayrollSelect
+                  minWidth="120px"
+                  value={memberHistoryModal.month}
+                  onChange={(m) => openMemberHistoryModal(
+                    { name: memberHistoryModal.name, company_id: memberHistoryModal.companyId, branch_name: memberHistoryModal.branchName },
+                    m,
+                    memberHistoryModal.year
+                  )}
+                  options={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => ({ value: m, label: getMonthName(m) }))}
+                />
+                <CustomPayrollSelect
+                  minWidth="85px"
+                  value={memberHistoryModal.year}
+                  onChange={(y) => openMemberHistoryModal(
+                    { name: memberHistoryModal.name, company_id: memberHistoryModal.companyId, branch_name: memberHistoryModal.branchName },
+                    memberHistoryModal.month,
+                    y
+                  )}
+                  options={[2024, 2025, 2026, 2027].map(y => ({ value: y, label: String(y) }))}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: '32px', height: '32px' }}
+                  onClick={() => setMemberHistoryModal((p) => ({ ...p, open: false }))}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="table-responsive" style={{ maxHeight: '55vh', overflowY: 'auto' }}>
+              <table className="roster-table payroll-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Check-In</th>
+                    <th>Check-Out</th>
+                    <th>Hours</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {memberHistoryModal.loading ? (
+                    <tr>
+                      <td colSpan="6" style={{ textAlign: 'center', padding: '28px 0', color: '#64748B' }}>
+                        Loading member logs...
+                      </td>
+                    </tr>
+                  ) : memberHistoryModal.records.length === 0 ? (
+                    <tr>
+                      <td colSpan="6" style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
+                        No punches recorded for {getMonthName(memberHistoryModal.month)} {memberHistoryModal.year}.
+                      </td>
+                    </tr>
+                  ) : (
+                    memberHistoryModal.records.map((rec, idx) => (
+                      <tr key={`${rec.date}_${idx}`}>
+                        <td><strong>{rec.date}</strong></td>
+                        <td>{rec.checkin ? formatTimeIST(rec.checkin) : '—'}</td>
+                        <td>{rec.checkout ? formatTimeIST(rec.checkout) : '—'}</td>
+                        <td>{rec.hours && rec.hours !== '0' ? `${rec.hours} hrs` : '—'}</td>
+                        <td>
+                          <span className={`status-chip ${rec.status === 'Present' ? 'present' : 'absent'}`}>
+                            {rec.day_status}
+                          </span>
+                          {rec.checkout_status === 'Missed Checkout' && (
+                            <span style={{ marginLeft: '6px', fontSize: '0.72rem', color: '#D97706', fontWeight: 600 }}>
+                              (Missed)
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className="payroll-btn-action edit-salary"
+                            onClick={() => openRegularizeModal(rec, rec.date_iso || rec.date)}
+                          >
+                            Edit
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

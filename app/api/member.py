@@ -13,6 +13,9 @@ from app.utils.attendance_utils import (
     calculate_working_days,
     get_ist_now,
     format_time_ist,
+    get_company_attendance_policy,
+    reconcile_missed_checkouts,
+    classify_day_grade,
     TEMP_CHECKIN_IMAGES_DIR
 )
 from .auth import token_required
@@ -98,7 +101,17 @@ def get_member_dashboard(current_user):
         finally:
             conn.close()
 
-    # 2. Fetch ONLY this member's attendance records
+    # 2. Fetch ONLY this member's attendance records (after reconciling past missed checkouts)
+    reconcile_missed_checkouts(company_id)
+    policy = get_company_attendance_policy(company_id)
+    company_meta.update({
+        'grace_minutes': policy.get('grace_minutes', 30),
+        'half_day_min_hours': policy.get('half_day_min_hours', 3.5),
+        'min_checkout_cooldown': policy.get('min_checkout_cooldown', 15),
+        'strict_half_day_lock': policy.get('strict_half_day_lock', False),
+        'missed_checkout_rule': policy.get('missed_checkout_rule', 'half_day')
+    })
+
     all_attendance = read_attendance_from_db(company_id)
     my_records_raw = [r for r in all_attendance if r[0] == user_name]
 
@@ -129,21 +142,35 @@ def get_member_dashboard(current_user):
 
     for day_str in working_days:
         match = next((r for r in my_records_raw if r[1] == day_str), None)
-        if match and match[2]:
-            d_status = match[7] if len(match) > 7 and match[7] else ('Half Day' if match[4] == 'Half Day' else 'Present')
-            if d_status == 'Half Day':
-                half_day_count += 1
-            else:
-                present_count += 1
+        if match:
+            grade = classify_day_grade(match[4], match[7] if len(match) > 7 else '', match[2])
+        else:
+            grade = 'A'
+
+        if grade == 'P':
+            present_count += 1
+        elif grade == 'H':
+            half_day_count += 1
+        else:
+            absent_count += 1
+
+        if match and grade in ('P', 'H'):
             try:
                 total_hours_val += float(match[6] or 0)
             except (TypeError, ValueError):
                 pass
-        else:
-            absent_count += 1
 
     records = []
+    missed_checkouts = []
     for r in my_records_raw:
+        co_status = r[12] if len(r) > 12 and r[12] else 'Normal'
+        c_flag = r[11] if len(r) > 11 and r[11] else 'On Time'
+        if co_status == 'Missed Checkout':
+            missed_checkouts.append({
+                'date': r[1],
+                'checkin': format_time_ist(r[2]) if r[2] else '',
+                'day_status': r[7] if len(r) > 7 else 'Half Day'
+            })
         records.append({
             'date': r[1],
             'checkin': format_time_ist(r[2]) if r[2] else '',
@@ -152,6 +179,8 @@ def get_member_dashboard(current_user):
             'expected_checkout': format_time_ist(r[5]) if len(r) > 5 and r[5] else '',
             'hours': r[6] if len(r) > 6 and r[6] else '0',
             'day_status': r[7] if len(r) > 7 and r[7] else 'Absent',
+            'checkin_flag': c_flag,
+            'checkout_status': co_status,
             'punch_distance_meters': r[8] if len(r) > 8 else None,
             'location_status': r[10] if len(r) > 10 and r[10] else 'Verified'
         })
@@ -163,9 +192,11 @@ def get_member_dashboard(current_user):
             'avatar_url': avatar_url
         },
         'organization': company_meta,
+        'missed_checkouts': missed_checkouts[:5],
         'today': {
             'date': today,
             'checkin': format_time_ist(today_checkin) if today_checkin else '',
+            'raw_checkin': today_checkin,
             'checkout': format_time_ist(today_checkout) if today_checkout else '',
             'status': today_status,
             'hours': today_hours,
@@ -207,6 +238,7 @@ def export_member_excel(current_user):
     except ValueError:
         year, month = now.year, now.month
 
+    reconcile_missed_checkouts(company_id)
     working_days = calculate_working_days(year, month)
     all_attendance = read_attendance_from_db(company_id)
     my_attendance = [r for r in all_attendance if r[0] == user_name]
@@ -237,16 +269,17 @@ def export_member_excel(current_user):
 
     for day in working_days:
         match = next((r for r in my_attendance if r[1] == day), None)
-        if match and match[2]:
-            status = match[7] if len(match) > 7 and match[7] else ('Half Day' if match[4] == 'Half Day' else 'Present')
-            if status == 'Half Day':
-                row_cells.append('H')
-                h_count += 1
-            else:
-                row_cells.append('P')
-                p_count += 1
+        if match:
+            grade = classify_day_grade(match[4], match[7] if len(match) > 7 else '', match[2])
         else:
-            row_cells.append('A')
+            grade = 'A'
+
+        row_cells.append(grade)
+        if grade == 'P':
+            p_count += 1
+        elif grade == 'H':
+            h_count += 1
+        else:
             a_count += 1
 
     effective_days = p_count + (0.5 * h_count)

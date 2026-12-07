@@ -3,6 +3,7 @@ from datetime import datetime
 from functools import wraps
 from flask import request, jsonify
 from app.utils.db_utils import get_db_connection
+from app.utils.attendance_utils import reconcile_missed_checkouts, classify_day_grade
 from .auth import token_required
 from . import api_bp
 
@@ -179,6 +180,85 @@ def delete_member_salary(current_user, user_name):
         conn.close()
 
 
+def _compute_monthly_payroll_items(cursor, company_id, month, year, working_days, is_locked=False):
+    """
+    Computes authoritative monthly payroll items from SalaryStructures and AttendanceRecords.
+    """
+    cursor.execute("""
+        SELECT u."User Name" as name, s.base_salary,
+               COALESCE(s.designation, 'Staff Member') as designation
+        FROM SalaryStructures s
+        JOIN Users u ON u."Company ID" = s.company_id AND u."User Name" = s.user_name
+        WHERE s.company_id = ?
+        ORDER BY u."User Name" ASC
+    """, (company_id,))
+    users = cursor.fetchall()
+    if not users:
+        return [], 0.0, 0.0
+
+    reconcile_missed_checkouts(company_id)
+
+    slash_pattern = f"%/{month:02d}/{year}"
+    dash_pattern = f"{year}-{month:02d}-%"
+    cursor.execute("""
+        SELECT user_name, date, in_time, status, day_status, hours
+        FROM AttendanceRecords
+        WHERE company_id = ? AND (date LIKE ? OR date LIKE ?)
+    """, (company_id, slash_pattern, dash_pattern))
+    records = cursor.fetchall()
+
+    att_by_user = {}
+    for r in records:
+        att_by_user.setdefault(r['user_name'], []).append(r)
+
+    items = []
+    total_payout = 0.0
+    total_present_days = 0.0
+
+    for u in users:
+        name = u['name']
+        base_salary = float(u['base_salary'])
+        user_records = att_by_user.get(name, [])
+
+        present_count = 0.0
+        half_day_count = 0
+        for rec in user_records:
+            grade = classify_day_grade(rec['status'], rec['day_status'], rec.get('in_time', '1'))
+            if grade == 'P':
+                present_count += 1.0
+            elif grade == 'H':
+                half_day_count += 1
+
+        payable_days = present_count + (half_day_count * 0.5)
+        effective_payable = min(working_days, payable_days)
+        absent_days = max(0.0, working_days - payable_days)
+
+        per_day_rate = base_salary / working_days if working_days > 0 else 0.0
+        lop_deduction = round(absent_days * per_day_rate, 2)
+        net_pay = round(effective_payable * per_day_rate, 2)
+
+        total_payout += net_pay
+        total_present_days += payable_days
+
+        items.append({
+            'user_name': name,
+            'designation': u.get('designation', 'Staff Member'),
+            'base_salary': base_salary,
+            'working_days': working_days,
+            'present_days': present_count,
+            'half_days': half_day_count,
+            'absent_days': absent_days,
+            'payable_days': payable_days,
+            'lop_deduction': lop_deduction,
+            'bonus': 0.0,
+            'net_pay': net_pay,
+            'status': 'Approved' if is_locked else 'Calculated'
+        })
+
+    avg_attendance = round((total_present_days / (len(users) * working_days) * 100), 1) if (users and working_days > 0) else 0.0
+    return items, total_payout, avg_attendance
+
+
 @api_bp.route('/payroll/calculate', methods=['GET'])
 @token_required
 @admin_only
@@ -209,18 +289,20 @@ def calculate_monthly_payroll(current_user):
     try:
         cursor = conn.cursor()
 
-        # 1. Fetch only configured employees with their base salary and designation
+        # Check if this month is already approved/locked
         cursor.execute("""
-            SELECT u."User Name" as name, s.base_salary,
-                   COALESCE(s.designation, 'Staff Member') as designation
-            FROM SalaryStructures s
-            JOIN Users u ON u."Company ID" = s.company_id AND u."User Name" = s.user_name
-            WHERE s.company_id = ?
-            ORDER BY u."User Name" ASC
-        """, (company_id,))
-        users = cursor.fetchall()
+            SELECT id, status, total_net, total_employees, processed_at
+            FROM PayrollRuns
+            WHERE company_id = ? AND month = ? AND year = ?
+        """, (company_id, month, year))
+        saved_run = cursor.fetchone()
+        is_locked = bool(saved_run and saved_run['status'] in ('Approved', 'Processed', 'Paid'))
 
-        if not users:
+        items, total_payout, avg_attendance = _compute_monthly_payroll_items(
+            cursor, company_id, month, year, working_days, is_locked=is_locked
+        )
+
+        if not items:
             return jsonify({
                 'month': month,
                 'year': year,
@@ -235,87 +317,8 @@ def calculate_monthly_payroll(current_user):
                 }
             }), 200
 
-        # 2. Check if this month is already approved/locked
-        cursor.execute("""
-            SELECT id, status, total_net, total_employees, processed_at
-            FROM PayrollRuns
-            WHERE company_id = ? AND month = ? AND year = ?
-        """, (company_id, month, year))
-        saved_run = cursor.fetchone()
-        is_locked = bool(saved_run and saved_run['status'] in ('Approved', 'Processed', 'Paid'))
-
-        # 3. Pull attendance records for this month
-        # Support both DD/MM/YYYY and YYYY-MM-DD formats
-        slash_pattern = f"%/{month:02d}/{year}"
-        dash_pattern = f"{year}-{month:02d}-%"
-        cursor.execute("""
-            SELECT user_name, date, status, day_status, hours
-            FROM AttendanceRecords
-            WHERE company_id = ? AND (date LIKE ? OR date LIKE ?)
-        """, (company_id, slash_pattern, dash_pattern))
-        records = cursor.fetchall()
-
-        # Group attendance by user_name
-        att_by_user = {}
-        for r in records:
-            u_name = r['user_name']
-            if u_name not in att_by_user:
-                att_by_user[u_name] = []
-            att_by_user[u_name].append(r)
-
-        items = []
-        total_payout = 0.0
-        total_present_days = 0.0
-
-        for u in users:
-            name = u['name']
-            base_salary = float(u['base_salary'])
-            user_records = att_by_user.get(name, [])
-
-            present_count = 0.0
-            half_day_count = 0
-
-            for rec in user_records:
-                d_status = (rec['day_status'] or '').strip().lower()
-                s_status = (rec['status'] or '').strip().lower()
-
-                if d_status in ('full day', 'present') or s_status == 'present':
-                    present_count += 1.0
-                elif d_status == 'half day':
-                    half_day_count += 1
-
-            payable_days = present_count + (half_day_count * 0.5)
-            # Cap payable days to working_days for standard payroll calculations
-            effective_payable = min(working_days, payable_days)
-            absent_days = max(0.0, working_days - payable_days)
-
-            # Calculation: (Payable Days / Working Days) * Base Salary
-            per_day_rate = base_salary / working_days if working_days > 0 else 0.0
-            lop_deduction = round(absent_days * per_day_rate, 2)
-            net_pay = round(effective_payable * per_day_rate, 2)
-
-            total_payout += net_pay
-            total_present_days += payable_days
-
-            items.append({
-                'user_name': name,
-                'designation': u.get('designation', 'Staff Member'),
-                'base_salary': base_salary,
-                'working_days': working_days,
-                'present_days': present_count,
-                'half_days': half_day_count,
-                'absent_days': absent_days,
-                'payable_days': payable_days,
-                'lop_deduction': lop_deduction,
-                'bonus': 0.0,
-                'net_pay': net_pay,
-                'status': 'Approved' if is_locked else 'Calculated'
-            })
-
-        avg_attendance = round((total_present_days / (len(users) * working_days) * 100), 1) if (users and working_days > 0) else 0.0
-
         summary = {
-            'total_employees': len(users),
+            'total_employees': len(items),
             'total_payout': round(total_payout, 2),
             'avg_attendance_rate': avg_attendance,
             'is_locked': is_locked,
@@ -329,9 +332,9 @@ def calculate_monthly_payroll(current_user):
             'items': items,
             'summary': summary
         }), 200
-    except Exception as e:
-        logger.error(f"Error calculating payroll for {company_id} ({month}/{year}): {e}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception(f"Error calculating payroll for {company_id} ({month}/{year})")
+        return jsonify({'error': 'Failed to calculate monthly payroll.'}), 500
     finally:
         conn.close()
 
@@ -342,17 +345,28 @@ def calculate_monthly_payroll(current_user):
 def finalize_payroll(current_user):
     """
     Approves, saves, and locks a monthly payroll run along with individual itemized payslips.
+    Recomputes all salary, deduction, and net pay figures server-side to prevent tampering.
     """
     company_id = current_user.get('company_id')
     data = request.get_json(silent=True) or {}
 
-    month = data.get('month')
-    year = data.get('year')
-    working_days = float(data.get('working_days', 26))
-    items = data.get('items', [])
+    try:
+        month = int(data.get('month'))
+        year = int(data.get('year'))
+        working_days = float(data.get('working_days', 26))
+        if not (1 <= month <= 12) or not (2000 <= year <= 2100) or working_days <= 0:
+            return jsonify({'error': 'Invalid month, year, or working days.'}), 400
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Valid month, year, and working days are required.'}), 400
 
-    if not month or not year or not items:
-        return jsonify({'error': 'Month, year, and employee payroll items are required.'}), 400
+    client_items = data.get('items', [])
+    if client_items and not isinstance(client_items, list):
+        return jsonify({'error': 'Invalid payroll items list.'}), 400
+    requested_names = {
+        str(it.get('user_name')).strip()
+        for it in (client_items or [])
+        if isinstance(it, dict) and it.get('user_name')
+    }
 
     conn = get_db_connection()
     if not conn:
@@ -360,9 +374,20 @@ def finalize_payroll(current_user):
 
     try:
         cursor = conn.cursor()
-        total_gross = sum(float(it.get('base_salary', 0.0)) for it in items)
-        total_net = sum(float(it.get('net_pay', 0.0)) for it in items)
-        total_deductions = sum(float(it.get('lop_deduction', 0.0)) for it in items)
+        server_items, _, _ = _compute_monthly_payroll_items(
+            cursor, company_id, month, year, working_days, is_locked=True
+        )
+        if requested_names:
+            items = [it for it in server_items if it['user_name'] in requested_names]
+        else:
+            items = server_items
+
+        if not items:
+            return jsonify({'error': 'No eligible salaried staff found to finalize.'}), 400
+
+        total_gross = round(sum(float(it['base_salary']) for it in items), 2)
+        total_net = round(sum(float(it['net_pay']) for it in items), 2)
+        total_deductions = round(sum(float(it['lop_deduction']) for it in items), 2)
         total_employees = len(items)
 
         # 1. Upsert into PayrollRuns
@@ -385,15 +410,14 @@ def finalize_payroll(current_user):
 
         # 2. Upsert into Payslips
         for it in items:
-            u_name = it.get('user_name')
-            base_sal = float(it.get('base_salary', 0.0))
-            pres_days = float(it.get('present_days', 0.0))
-            half_days = int(it.get('half_days', 0))
-            abs_days = float(it.get('absent_days', 0.0))
-            lop_ded = float(it.get('lop_deduction', 0.0))
-            net = float(it.get('net_pay', 0.0))
+            u_name = it['user_name']
+            base_sal = float(it['base_salary'])
+            pres_days = float(it['present_days'])
+            half_days = int(it['half_days'])
+            abs_days = float(it['absent_days'])
+            lop_ded = float(it['lop_deduction'])
+            net = float(it['net_pay'])
 
-            # Delete any existing payslip for this run and user
             cursor.execute("DELETE FROM Payslips WHERE payroll_run_id = ? AND user_name = ?", (run_id, u_name))
 
             cursor.execute("""
@@ -409,11 +433,15 @@ def finalize_payroll(current_user):
         return jsonify({
             'success': True,
             'run_id': run_id,
+            'total_gross': total_gross,
+            'total_deductions': total_deductions,
+            'total_net': total_net,
             'message': f'Payroll for {month:02d}/{year} finalized and locked successfully.'
         }), 200
-    except Exception as e:
-        logger.error(f"Error finalizing payroll for {company_id} ({month}/{year}): {e}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        conn.rollback()
+        logger.exception(f"Error finalizing payroll for {company_id} ({month}/{year})")
+        return jsonify({'error': 'Failed to finalize monthly payroll.'}), 500
     finally:
         conn.close()
 

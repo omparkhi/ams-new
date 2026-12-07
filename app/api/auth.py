@@ -3,10 +3,13 @@ import re
 import hmac
 import jwt
 import random
+import logging
 import datetime
 from functools import wraps
 from flask import request, jsonify, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
+from app.extensions import limiter
+from app.utils.crypto_utils import get_jwt_secret, is_production_env
 from app.utils.db_utils import get_db_connection, fetch_user_by_username
 from app.utils.email_utils import (
     VALID_OTP_PURPOSES,
@@ -21,9 +24,15 @@ from app.utils.email_utils import (
 )
 from . import api_bp
 
-JWT_SECRET = os.getenv("JWT_SECRET", "ams-jwt-secret-key-2026-production")
+logger = logging.getLogger(__name__)
+JWT_SECRET = get_jwt_secret()
 SUPER_ADMIN_USERNAME = os.getenv("SUPER_ADMIN_USERNAME", "admin")
-SUPER_ADMIN_PASSWORD = os.getenv("SUPER_ADMIN_PASSWORD", "admin123")
+_env_super_admin_password = os.getenv("SUPER_ADMIN_PASSWORD", "").strip()
+SUPER_ADMIN_PASSWORD = (
+    _env_super_admin_password
+    if is_production_env()
+    else (_env_super_admin_password or "admin123")
+)
 
 
 def generate_token(payload_data, expires_in_days=7):
@@ -54,8 +63,8 @@ def token_required(f):
             current_user = jwt.decode(token, JWT_SECRET, algorithms=['HS256'])
         except jwt.ExpiredSignatureError:
             return jsonify({'error': 'Token has expired. Please log in again.'}), 401
-        except Exception as e:
-            return jsonify({'error': f'Invalid token: {str(e)}'}), 401
+        except Exception:
+            return jsonify({'error': 'Invalid or malformed token.'}), 401
 
         return f(current_user, *args, **kwargs)
     return decorated
@@ -331,7 +340,7 @@ def register_company():
             return jsonify({'error': email_err}), 409
 
         # Generate unique company_id
-        base_id = company_name.replace(" ", "_")
+        base_id = re.sub(r'[^A-Za-z0-9_]+', '_', company_name).strip('_') or 'org'
         company_id = f"{base_id}_01"
         counter = 1
         while True:
@@ -408,14 +417,16 @@ def register_company():
             }
         }), 201
 
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        return jsonify({'error': f'Failed to create company: {str(e)}'}), 500
+        logger.exception("Failed to create company")
+        return jsonify({'error': 'Failed to create company. Please try again.'}), 500
     finally:
         conn.close()
 
 
 @api_bp.route('/auth/login', methods=['POST'])
+@limiter.limit("10 per minute")
 def login():
     """
     Unified login endpoint for Company Admins and Super Admin.
@@ -428,7 +439,7 @@ def login():
         return jsonify({'error': 'Please provide both username and password.'}), 400
 
     # 1. Check Super Admin credentials
-    if username == SUPER_ADMIN_USERNAME and password == SUPER_ADMIN_PASSWORD:
+    if SUPER_ADMIN_PASSWORD and hmac.compare_digest(username, SUPER_ADMIN_USERNAME) and hmac.compare_digest(password, SUPER_ADMIN_PASSWORD):
         token = generate_token({
             'company_id': 'GLOBAL_ADMIN',
             'company_name': 'TARS Master Administration',
@@ -756,6 +767,7 @@ def _validate_member_kiosk_signup(cursor, full_name, email, password, kiosk_link
 
 
 @api_bp.route('/auth/member-verify-kiosk', methods=['POST'])
+@limiter.limit("8 per minute")
 def member_verify_kiosk():
     """
     Step 1 of Employee/Student self-signup:
@@ -791,6 +803,7 @@ def member_verify_kiosk():
 
 
 @api_bp.route('/auth/member-register', methods=['POST'])
+@limiter.limit("5 per minute")
 def member_register():
     """
     Step 2 of Employee/Student self-signup:

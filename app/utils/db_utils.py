@@ -5,14 +5,20 @@ Database utilities and multi-tenant schema manager for AMS Cloud.
 
 import os
 import re
+import threading
 import psycopg2
+from psycopg2 import pool as pg_pool
 import logging
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-# Default to local PostgreSQL on Windows; Render injects DATABASE_URL automatically
+# Default to local PostgreSQL on Windows; Render/VM injects DATABASE_URL automatically
 DATABASE_URL = os.environ.get('DATABASE_URL') or 'postgresql://postgres:root@localhost:5432/attendify_db'
+
+_db_pool = None
+_db_pool_dsn = None
+_db_pool_lock = threading.Lock()
 
 
 def sanitize_pg_query(query, params=None):
@@ -101,8 +107,10 @@ class PGCursorWrapper:
 
 
 class PGConnectionWrapper:
-    def __init__(self, conn):
+    def __init__(self, conn, pool_ref=None):
         self._conn = conn
+        self._pool_ref = pool_ref
+        self._released = False
 
     def cursor(self):
         return PGCursorWrapper(self._conn.cursor())
@@ -114,24 +122,64 @@ class PGConnectionWrapper:
         return self._conn.rollback()
 
     def close(self):
-        return self._conn.close()
+        if self._released:
+            return
+        self._released = True
+        if self._pool_ref is not None:
+            try:
+                is_closed = bool(getattr(self._conn, 'closed', 0))
+                if not is_closed:
+                    try:
+                        # Clean any uncommitted/aborted transaction state before pooling
+                        self._conn.rollback()
+                    except Exception:
+                        is_closed = True
+                self._pool_ref.putconn(self._conn, close=is_closed)
+                return
+            except Exception as e:
+                logger.debug(f"Pool return fallback close: {e}")
+        try:
+            self._conn.close()
+        except Exception:
+            pass
 
     def __getattr__(self, name):
         return getattr(self._conn, name)
 
 
+def _get_pool(db_url):
+    global _db_pool, _db_pool_dsn
+    if _db_pool is not None and _db_pool_dsn == db_url:
+        return _db_pool
+    with _db_pool_lock:
+        if _db_pool is None or _db_pool_dsn != db_url:
+            if _db_pool is not None:
+                try:
+                    _db_pool.closeall()
+                except Exception:
+                    pass
+            _db_pool = pg_pool.ThreadedConnectionPool(minconn=2, maxconn=20, dsn=db_url)
+            _db_pool_dsn = db_url
+            logger.info("Initialized PostgreSQL ThreadedConnectionPool (2-20 connections).")
+        return _db_pool
+
+
 def get_db_connection():
     """
-    Returns a connection to the PostgreSQL database with hybrid row factory.
-    Auto-corrects Render's 'postgres://' connection URI scheme to 'postgresql://'.
+    Returns a pooled PostgreSQL connection with hybrid row factory.
+    Auto-corrects 'postgres://' URI scheme to 'postgresql://'.
     """
     db_url = os.environ.get('DATABASE_URL') or DATABASE_URL
     if db_url and db_url.startswith('postgres://'):
         db_url = db_url.replace('postgres://', 'postgresql://', 1)
 
     try:
-        conn = psycopg2.connect(db_url)
-        return PGConnectionWrapper(conn)
+        pool_ref = _get_pool(db_url)
+        conn = pool_ref.getconn()
+        if getattr(conn, 'closed', 0):
+            pool_ref.putconn(conn, close=True)
+            conn = pool_ref.getconn()
+        return PGConnectionWrapper(conn, pool_ref=pool_ref)
     except Exception as e:
         safe_host = db_url.split('@')[-1] if db_url and '@' in db_url else 'local'
         logger.error(f"Error connecting to PostgreSQL database at {safe_host}: {e}")
@@ -194,6 +242,13 @@ def init_db_schema():
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent Accepted" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent At" TIMESTAMP DEFAULT NULL;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Policy Version" VARCHAR(30) DEFAULT '';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Grace Minutes" INTEGER DEFAULT 30;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Half Day Min Hours" VARCHAR(20) DEFAULT '3.5';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Min Checkout Cooldown" INTEGER DEFAULT 15;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Strict Half Day Lock" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Missed Checkout Rule" VARCHAR(20) DEFAULT 'half_day';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Block After Shift End" INTEGER DEFAULT 1;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Bypass Geofence Admin Kiosk" INTEGER DEFAULT 1;
             CREATE INDEX IF NOT EXISTS idx_comp_parent ON Companies("Parent Company ID");
         """)
         cursor.execute("""
@@ -266,6 +321,9 @@ def init_db_schema():
         cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS punch_ip VARCHAR(100) DEFAULT \'\';')
         cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS location_status VARCHAR(50) DEFAULT \'Verified\';')
         cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS snapshot_base64 TEXT DEFAULT \'\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS checkin_flag VARCHAR(30) DEFAULT \'On Time\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS checkout_status VARCHAR(30) DEFAULT \'Normal\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS is_auto_closed INTEGER DEFAULT 0;')
 
         # 4. Leaves Table
         cursor.execute("""

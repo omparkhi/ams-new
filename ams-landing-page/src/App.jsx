@@ -1,17 +1,17 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { Suspense, lazy } from 'react';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import './styles/riveero.css';
 
 // Auth Context & Protected Route
 import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 
-// SaaS Auth & Application Pages
-import Signup from './pages/auth/Signup';
-import Login from './pages/auth/Login';
-import OrgKioskPortal from './pages/kiosk/OrgKioskPortal';
-import UnifiedAdminPanel from './pages/app/UnifiedAdminPanel';
-import MemberDashboard from './pages/app/MemberDashboard';
+// Lazy-loaded SaaS Auth & Application Pages
+const Signup = lazy(() => import('./pages/auth/Signup'));
+const Login = lazy(() => import('./pages/auth/Login'));
+const OrgKioskPortal = lazy(() => import('./pages/kiosk/OrgKioskPortal'));
+const UnifiedAdminPanel = lazy(() => import('./pages/app/UnifiedAdminPanel'));
+const MemberDashboard = lazy(() => import('./pages/app/MemberDashboard'));
 
 function RoleAwareDashboard() {
   const { user } = useAuth();
@@ -20,42 +20,45 @@ function RoleAwareDashboard() {
   }
   return <UnifiedAdminPanel />;
 }
-import AppLayout from './pages/app/AppLayout';
-import Dashboard from './pages/app/Dashboard';
-import Kiosk from './pages/app/Kiosk';
-import StudentEnrollment from './pages/app/StudentEnrollment';
-import AttendanceHistory from './pages/app/AttendanceHistory';
-import CompanySettings from './pages/app/CompanySettings';
 
-// Public / Marketing Pages
-import Home from './pages/Home';
-import Features from './pages/Features';
-import PricingV1 from './pages/PricingV1';
-import PricingV2 from './pages/PricingV2';
-import About from './pages/About';
-import Blog from './pages/Blog';
-import BlogDetails from './pages/BlogDetails';
-import Contact from './pages/Contact';
-import CaseStudy from './pages/CaseStudy';
-import CaseStudyDetails from './pages/CaseStudyDetails';
-import Integration from './pages/Integration';
-import IntegrationDetails from './pages/IntegrationDetails';
-import Shop from './pages/Shop';
-import ProductDetails from './pages/ProductDetails';
-import BookDemo from './pages/BookDemo';
-import Review from './pages/Review';
-import PrivacyPolicy from './pages/PrivacyPolicy';
-import TermsConditions from './pages/TermsConditions';
-import License from './pages/License';
-import Changelog from './pages/Changelog';
-import Styleguide from './pages/Styleguide';
-import NotFound from './pages/NotFound';
+// Lazy-loaded Public / Marketing Pages
+const Home = lazy(() => import('./pages/Home'));
+const Features = lazy(() => import('./pages/Features'));
+const PricingV1 = lazy(() => import('./pages/PricingV1'));
+const PricingV2 = lazy(() => import('./pages/PricingV2'));
+const About = lazy(() => import('./pages/About'));
+const Blog = lazy(() => import('./pages/Blog'));
+const BlogDetails = lazy(() => import('./pages/BlogDetails'));
+const Contact = lazy(() => import('./pages/Contact'));
+const CaseStudy = lazy(() => import('./pages/CaseStudy'));
+const CaseStudyDetails = lazy(() => import('./pages/CaseStudyDetails'));
+const Integration = lazy(() => import('./pages/Integration'));
+const IntegrationDetails = lazy(() => import('./pages/IntegrationDetails'));
+const Shop = lazy(() => import('./pages/Shop'));
+const ProductDetails = lazy(() => import('./pages/ProductDetails'));
+const BookDemo = lazy(() => import('./pages/BookDemo'));
+const Review = lazy(() => import('./pages/Review'));
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
+const TermsConditions = lazy(() => import('./pages/TermsConditions'));
+const License = lazy(() => import('./pages/License'));
+const Changelog = lazy(() => import('./pages/Changelog'));
+const Styleguide = lazy(() => import('./pages/Styleguide'));
+const NotFound = lazy(() => import('./pages/NotFound'));
+
+function RouteLoader() {
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f8fafc' }}>
+      <div style={{ width: '36px', height: '36px', borderRadius: '50%', border: '3px solid #e2e8f0', borderTopColor: '#635bff', animation: 'spin 0.8s linear infinite' }} />
+    </div>
+  );
+}
 
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Routes>
+        <Suspense fallback={<RouteLoader />}>
+          <Routes>
           {/* Public SaaS Auth Routes */}
           <Route path="/signup" element={<Signup />} />
           <Route path="/signup/onboard" element={<Signup />} />
@@ -109,6 +112,7 @@ export default function App() {
           <Route path="/404" element={<NotFound />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </Suspense>
       </AuthProvider>
     </BrowserRouter>
   );

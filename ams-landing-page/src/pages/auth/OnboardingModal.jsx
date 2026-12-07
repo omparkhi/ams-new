@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { Lottie } from 'lottie-react';
@@ -56,6 +56,158 @@ function PurpleNumberInput({ value, min, max, step = 1, onValueChange, required 
           </svg>
         </button>
       </div>
+    </div>
+  );
+}
+
+function PurpleSelectInput({ value, options, onValueChange, openUp = true }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const selected = options.find((opt) => opt.value === value) || options[0];
+
+  return (
+    <div className="onboarding-dropdown-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className={`onboarding-trigger-btn ${open ? 'open' : ''}`}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="onboarding-trigger-value">{selected?.label}</span>
+        <span className="onboarding-trigger-icon chevron">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </span>
+      </button>
+
+      {open && (
+        <div className={`onboarding-popover ${openUp ? 'open-up' : ''}`}>
+          {options.map((opt) => (
+            <button
+              key={String(opt.value)}
+              type="button"
+              className={`onboarding-select-option ${opt.value === value ? 'selected' : ''}`}
+              onClick={() => {
+                onValueChange(opt.value);
+                setOpen(false);
+              }}
+            >
+              <span>{opt.label}</span>
+              {opt.value === value && (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const HOUR_OPTIONS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+
+function PurpleTimeInput({ value = '09:00', onValueChange }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const [rawH, rawM] = String(value || '09:00').split(':');
+  const h24 = Math.min(23, Math.max(0, parseInt(rawH, 10) || 0));
+  const mins = String(Math.min(59, Math.max(0, parseInt(rawM, 10) || 0))).padStart(2, '0');
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12Num = h24 % 12 === 0 ? 12 : h24 % 12;
+  const h12Str = String(h12Num).padStart(2, '0');
+
+  const commitTime = (nextH12, nextMin, nextPeriod) => {
+    let hr24 = parseInt(nextH12, 10) % 12;
+    if (nextPeriod === 'PM') hr24 += 12;
+    onValueChange(`${String(hr24).padStart(2, '0')}:${nextMin}`);
+  };
+
+  return (
+    <div className="onboarding-dropdown-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className={`onboarding-trigger-btn ${open ? 'open' : ''}`}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="onboarding-trigger-value">{`${h12Str}:${mins} ${period}`}</span>
+        <span className="onboarding-trigger-icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+        </span>
+      </button>
+
+      {open && (
+        <div className="onboarding-popover onboarding-time-popover">
+          <div className="onboarding-time-grid">
+            <div className="onboarding-time-col">
+              {HOUR_OPTIONS.map((hr) => (
+                <button
+                  key={hr}
+                  type="button"
+                  className={`onboarding-time-cell ${hr === h12Str ? 'selected' : ''}`}
+                  onClick={() => commitTime(hr, mins, period)}
+                >
+                  {hr}
+                </button>
+              ))}
+            </div>
+            <div className="onboarding-time-col">
+              {MINUTE_OPTIONS.map((mn) => (
+                <button
+                  key={mn}
+                  type="button"
+                  className={`onboarding-time-cell ${mn === mins ? 'selected' : ''}`}
+                  onClick={() => commitTime(h12Str, mn, period)}
+                >
+                  {mn}
+                </button>
+              ))}
+            </div>
+            <div className="onboarding-time-col">
+              {['AM', 'PM'].map((ap) => (
+                <button
+                  key={ap}
+                  type="button"
+                  className={`onboarding-time-cell ${ap === period ? 'selected' : ''}`}
+                  onClick={() => {
+                    commitTime(h12Str, mins, ap);
+                    setOpen(false);
+                  }}
+                >
+                  {ap}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -158,7 +310,12 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
       check_in_time: '09:00',
       check_out_time: '18:00',
       required_hours: '8.0',
-      leaves_per_month: '2'
+      leaves_per_month: '2',
+      grace_minutes: '30',
+      half_day_min_hours: '3.5',
+      min_checkout_cooldown: '15',
+      strict_half_day_lock: false,
+      missed_checkout_rule: 'half_day'
     };
   });
 
@@ -393,7 +550,12 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
         check_in_time: shiftData.check_in_time,
         check_out_time: shiftData.check_out_time,
         required_hours: shiftData.required_hours,
-        leaves_per_month: shiftData.leaves_per_month
+        leaves_per_month: shiftData.leaves_per_month,
+        grace_minutes: shiftData.grace_minutes ?? '30',
+        half_day_min_hours: shiftData.half_day_min_hours ?? '3.5',
+        min_checkout_cooldown: shiftData.min_checkout_cooldown ?? '15',
+        strict_half_day_lock: Boolean(shiftData.strict_half_day_lock),
+        missed_checkout_rule: shiftData.missed_checkout_rule || 'half_day'
       });
       localStorage.setItem('ams_onboarding_shift', JSON.stringify(shiftData));
       updateStep(2);
@@ -706,27 +868,17 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
               <div className="onboarding-grid-2">
                 <div className="onboarding-form-group">
                   <label className="onboarding-form-label">Shift Start Time</label>
-                  <div className="onboarding-input-box">
-                    <input
-                      type="time"
-                      value={shiftData.check_in_time}
-                      onChange={(e) => updateShift({ check_in_time: e.target.value })}
-                      className="onboarding-text-input"
-                      required
-                    />
-                  </div>
+                  <PurpleTimeInput
+                    value={shiftData.check_in_time}
+                    onValueChange={(val) => updateShift({ check_in_time: val })}
+                  />
                 </div>
                 <div className="onboarding-form-group">
                   <label className="onboarding-form-label">Shift End Time</label>
-                  <div className="onboarding-input-box">
-                    <input
-                      type="time"
-                      value={shiftData.check_out_time}
-                      onChange={(e) => updateShift({ check_out_time: e.target.value })}
-                      className="onboarding-text-input"
-                      required
-                    />
-                  </div>
+                  <PurpleTimeInput
+                    value={shiftData.check_out_time}
+                    onValueChange={(val) => updateShift({ check_out_time: val })}
+                  />
                 </div>
               </div>
 
@@ -750,6 +902,58 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                     value={shiftData.leaves_per_month}
                     onValueChange={(val) => updateShift({ leaves_per_month: val })}
                     required
+                  />
+                </div>
+              </div>
+
+              <div className="onboarding-grid-2">
+                <div className="onboarding-form-group">
+                  <label className="onboarding-form-label">Late Grace Time (Mins)</label>
+                  <PurpleNumberInput
+                    min="0"
+                    max="180"
+                    step="5"
+                    value={shiftData.grace_minutes ?? '30'}
+                    onValueChange={(val) => updateShift({ grace_minutes: val })}
+                    required
+                  />
+                </div>
+                <div className="onboarding-form-group">
+                  <label className="onboarding-form-label">Half-Day Min Hours</label>
+                  <PurpleNumberInput
+                    min="0.5"
+                    max="12"
+                    step="0.5"
+                    value={shiftData.half_day_min_hours ?? '3.5'}
+                    onValueChange={(val) => updateShift({ half_day_min_hours: val })}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="onboarding-grid-2">
+                <div className="onboarding-form-group">
+                  <label className="onboarding-form-label">If Check-Out Missed</label>
+                  <PurpleSelectInput
+                    value={shiftData.missed_checkout_rule || 'half_day'}
+                    options={[
+                      { value: 'half_day', label: 'Mark Half Day (Default)' },
+                      { value: 'absent', label: 'Mark Absent / Pending' }
+                    ]}
+                    onValueChange={(val) => updateShift({ missed_checkout_rule: val })}
+                    openUp={true}
+                  />
+                </div>
+                <div className="onboarding-form-group">
+                  <label className="onboarding-form-label">Check-Out Protection</label>
+                  <PurpleSelectInput
+                    value={shiftData.strict_half_day_lock ? 'strict' : 'cooldown'}
+                    options={[
+                      { value: 'cooldown', label: '15 Min Cooldown (Flexible)' },
+                      { value: 'strict', label: 'Lock Until Half-Day Hours' }
+                    ]}
+                    onValueChange={(val) => updateShift({ strict_half_day_lock: val === 'strict' })}
+                    openUp={true}
                   />
                 </div>
               </div>

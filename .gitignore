@@ -26,3 +26,7 @@ Thumbs.db
 
 .vercel
 temp_checkin_images/
+
+# Local Biometric Caches
+app/encodings/*.pkl
+app/encodings/*.json.enc

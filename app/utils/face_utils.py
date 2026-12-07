@@ -1,11 +1,17 @@
 import os
 import io
+import json
 import base64
-import pickle
 import logging
 import urllib.request
 import numpy as np
 from PIL import Image
+from app.utils.crypto_utils import (
+    encrypt_bytes,
+    decrypt_bytes,
+    encrypt_vectors_payload,
+    decrypt_vectors_payload,
+)
 
 try:
     import cv2
@@ -361,7 +367,7 @@ def load_encodings(company_id):
                         for r in rows:
                             uname = r['user_name']
                             raw_bytes = bytes(r['encodings_data'])
-                            vecs = pickle.loads(raw_bytes)
+                            vecs = decrypt_vectors_payload(raw_bytes)
 
                             # Check for legacy vectors
                             has_legacy = any(is_legacy_vector(v) for v in vecs) if vecs else False
@@ -392,28 +398,22 @@ def load_encodings(company_id):
         except Exception as db_err:
             logger.warning(f"Could not query FaceEmbeddings from PostgreSQL: {db_err}")
 
-        # 2. Secondary fallback: Check local .pkl file
+        # 2. Secondary fallback: Encrypted JSON backup (.json.enc, never unsafe pickle)
         base_dir = os.path.dirname(os.path.abspath(__file__))
         encodings_dir = os.path.join(base_dir, '..', 'encodings')
         if os.environ.get('VERCEL') == '1' or os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
             tmp_enc = '/tmp/encodings'
             os.makedirs(tmp_enc, exist_ok=True)
-            if os.path.exists(os.path.join(tmp_enc, f'face_encodings_{company_id_norm}.pkl')):
+            if os.path.exists(os.path.join(tmp_enc, f'face_encodings_{company_id_norm}.json.enc')):
                 encodings_dir = tmp_enc
 
-        encodings_file_underscore = os.path.normpath(os.path.join(encodings_dir, f'face_encodings_{company_id_norm}.pkl'))
-        encodings_file_space = os.path.normpath(os.path.join(encodings_dir, f'face_encodings_{company_id}.pkl'))
-
-        encodings_file = None
-        if os.path.exists(encodings_file_underscore):
-            encodings_file = encodings_file_underscore
-        elif os.path.exists(encodings_file_space):
-            encodings_file = encodings_file_space
-
-        if encodings_file:
-            with open(encodings_file, 'rb') as f:
-                encodings = pickle.load(f)
-            return encodings
+        enc_file = os.path.normpath(os.path.join(encodings_dir, f'face_encodings_{company_id_norm}.json.enc'))
+        if os.path.exists(enc_file):
+            with open(enc_file, 'rb') as f:
+                raw_doc = decrypt_bytes(f.read())
+            parsed = json.loads(raw_doc.decode('utf-8'))
+            if isinstance(parsed, dict):
+                return parsed
 
         logger.warning(f"No face encodings found for {company_id}")
         return {}
@@ -425,7 +425,8 @@ def load_encodings(company_id):
 
 def save_encodings(company_id, data):
     """
-    Saves persistent encodings into PostgreSQL FaceEmbeddings table and local .pkl backup.
+    Saves encrypted JSON biometric vectors into PostgreSQL FaceEmbeddings table
+    and encrypted local backup (.json.enc). Zero pickle usage.
     """
     try:
         company_id_norm = company_id.replace(" ", "_")
@@ -439,32 +440,40 @@ def save_encodings(company_id, data):
                 try:
                     cursor = conn.cursor()
                     for uname, enc_list in data.items():
-                        raw_bytes = pickle.dumps(enc_list)
+                        encrypted_blob = encrypt_vectors_payload(enc_list)
                         cursor.execute("""
                             INSERT INTO FaceEmbeddings (company_id, user_name, encodings_data)
                             VALUES (%s, %s, %s)
                             ON CONFLICT (company_id, user_name) DO UPDATE SET
                                 encodings_data = EXCLUDED.encodings_data,
                                 updated_at = CURRENT_TIMESTAMP;
-                        """, (company_id_norm, uname, psycopg2.Binary(raw_bytes)))
+                        """, (company_id_norm, uname, psycopg2.Binary(encrypted_blob)))
                     conn.commit()
-                    logger.info(f"Saved {len(data)} user encodings to PostgreSQL for {company_id}")
+                    logger.info(f"Saved {len(data)} encrypted user encodings to PostgreSQL for {company_id}")
                 finally:
                     conn.close()
         except Exception as db_err:
             logger.warning(f"Could not save encodings to PostgreSQL for {company_id}: {db_err}")
 
-        # 2. Secondary local backup: Save to .pkl file if directory available
+        # 2. Secondary local encrypted backup (.json.enc)
         base_dir = os.path.dirname(os.path.abspath(__file__))
         encodings_dir = os.path.join(base_dir, '..', 'encodings')
         if os.environ.get('VERCEL') == '1' or os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
             encodings_dir = '/tmp/encodings'
         os.makedirs(encodings_dir, exist_ok=True)
 
-        encodings_file = os.path.normpath(os.path.join(encodings_dir, f'face_encodings_{company_id_norm}.pkl'))
+        serializable_map = {
+            uname: [
+                [float(x) for x in (v.tolist() if hasattr(v, 'tolist') else v)]
+                for v in (enc_list or [])
+            ]
+            for uname, enc_list in data.items()
+        }
+        enc_bytes = encrypt_bytes(json.dumps(serializable_map, separators=(',', ':')).encode('utf-8'))
+        encodings_file = os.path.normpath(os.path.join(encodings_dir, f'face_encodings_{company_id_norm}.json.enc'))
         with open(encodings_file, 'wb') as f:
-            pickle.dump(data, f)
-        logger.debug(f"Encodings backup saved for company {company_id}")
+            f.write(enc_bytes)
+        logger.debug(f"Encrypted encodings backup saved for company {company_id}")
     except Exception as e:
         logger.error(f"Error saving encodings for company {company_id}: {str(e)}")
         raise

@@ -1,9 +1,12 @@
 import re
+import logging
 from flask import request, jsonify
 from app.utils.db_utils import get_db_connection
 from app.utils.geo_utils import extract_client_ip
 from .auth import token_required
 from . import api_bp
+
+logger = logging.getLogger(__name__)
 
 
 @api_bp.route('/company/my-ip', methods=['GET'])
@@ -38,8 +41,22 @@ def get_company_settings(current_user):
         if 'Password' in data:
             del data['Password']
 
-        # Include client's current IP for quick 1-click whitelist button
+        # Include client's current IP and default attendance policy fallbacks
         data['current_detected_ip'] = extract_client_ip(request)
+        if data.get('Grace Minutes') is None:
+            data['Grace Minutes'] = 30
+        if not data.get('Half Day Min Hours'):
+            data['Half Day Min Hours'] = '3.5'
+        if data.get('Min Checkout Cooldown') is None:
+            data['Min Checkout Cooldown'] = 15
+        if data.get('Strict Half Day Lock') is None:
+            data['Strict Half Day Lock'] = 0
+        if not data.get('Missed Checkout Rule'):
+            data['Missed Checkout Rule'] = 'half_day'
+        if data.get('Block After Shift End') is None:
+            data['Block After Shift End'] = 1
+        if data.get('Bypass Geofence Admin Kiosk') is None:
+            data['Bypass Geofence Admin Kiosk'] = 1
 
         return jsonify({'settings': data}), 200
     finally:
@@ -173,10 +190,38 @@ def update_company_settings(current_user):
         updates.append('"IP Verification Enabled" = ?')
         params.append(val)
 
-    # Handle Account Type, Role, and Organization Type
+    # Handle Account Type, Role, and Organization Type with strict privilege-escalation checks
     account_type = data.get('account_type', '').strip().lower()
     role = data.get('role', '').strip().lower()
     organization_type = data.get('organization_type', '').strip().lower()
+
+    if role == 'super_admin':
+        return jsonify({'error': 'Forbidden: Super admin role cannot be assigned.'}), 403
+
+    if account_type and account_type not in ('single', 'multi_branch'):
+        return jsonify({'error': 'Invalid account type.'}), 400
+    if role and role not in ('company_admin', 'master_admin'):
+        return jsonify({'error': 'Invalid administrator role.'}), 400
+    if organization_type and organization_type not in ('corporate', 'college', 'institute'):
+        return jsonify({'error': 'Invalid organization type.'}), 400
+
+    if account_type or role:
+        chk_conn = get_db_connection()
+        if not chk_conn:
+            return jsonify({'error': 'Database error.'}), 500
+        try:
+            chk_cur = chk_conn.cursor()
+            chk_cur.execute('SELECT "Parent Company ID", "Role" FROM Companies WHERE "Company ID" = ?', (company_id,))
+            caller_row = chk_cur.fetchone()
+            is_branch = bool(
+                (caller_row and caller_row.get('Parent Company ID'))
+                or (caller_row and caller_row.get('Role') == 'branch_admin')
+                or current_user.get('role') == 'branch_admin'
+            )
+            if is_branch:
+                return jsonify({'error': 'Forbidden: Branch accounts cannot change organization role or tier.'}), 403
+        finally:
+            chk_conn.close()
 
     if account_type:
         updates.append('"Account Type" = ?')
@@ -193,6 +238,55 @@ def update_company_settings(current_user):
         updates.append('"Is First Login" = ?')
         params.append(val)
 
+    # Attendance edge-case policy settings
+    if data.get('grace_minutes') is not None and str(data.get('grace_minutes')).strip() != '':
+        try:
+            gm = max(0, min(360, int(data.get('grace_minutes'))))
+            updates.append('"Grace Minutes" = ?')
+            params.append(gm)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Grace minutes must be an integer between 0 and 360.'}), 400
+
+    if data.get('half_day_min_hours') is not None and str(data.get('half_day_min_hours')).strip() != '':
+        try:
+            hdh = float(data.get('half_day_min_hours'))
+            if not (0.5 <= hdh <= 12.0):
+                return jsonify({'error': 'Half-day minimum hours must be between 0.5 and 12.'}), 400
+            updates.append('"Half Day Min Hours" = ?')
+            params.append(f"{hdh:.1f}".rstrip('0').rstrip('.') if '.' in f"{hdh:.1f}" else str(hdh))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Half-day minimum hours must be a valid number.'}), 400
+
+    if data.get('min_checkout_cooldown') is not None and str(data.get('min_checkout_cooldown')).strip() != '':
+        try:
+            cd = max(0, min(480, int(data.get('min_checkout_cooldown'))))
+            updates.append('"Min Checkout Cooldown" = ?')
+            params.append(cd)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Checkout cooldown must be an integer between 0 and 480 minutes.'}), 400
+
+    if 'strict_half_day_lock' in data and data.get('strict_half_day_lock') is not None:
+        val = 1 if data.get('strict_half_day_lock') in [True, 1, '1', 'true', 'True'] else 0
+        updates.append('"Strict Half Day Lock" = ?')
+        params.append(val)
+
+    if data.get('missed_checkout_rule') is not None and str(data.get('missed_checkout_rule')).strip() != '':
+        rule = str(data.get('missed_checkout_rule')).strip().lower()
+        if rule not in ('half_day', 'absent'):
+            return jsonify({'error': 'Missed checkout rule must be "half_day" or "absent".'}), 400
+        updates.append('"Missed Checkout Rule" = ?')
+        params.append(rule)
+
+    if 'block_after_shift_end' in data and data.get('block_after_shift_end') is not None:
+        val = 1 if data.get('block_after_shift_end') in [True, 1, '1', 'true', 'True'] else 0
+        updates.append('"Block After Shift End" = ?')
+        params.append(val)
+
+    if 'bypass_geofence_admin_kiosk' in data and data.get('bypass_geofence_admin_kiosk') is not None:
+        val = 1 if data.get('bypass_geofence_admin_kiosk') in [True, 1, '1', 'true', 'True'] else 0
+        updates.append('"Bypass Geofence Admin Kiosk" = ?')
+        params.append(val)
+
     if not updates:
         return jsonify({'message': 'No changes provided.'}), 200
 
@@ -207,9 +301,10 @@ def update_company_settings(current_user):
         cursor.execute(query, params)
         conn.commit()
         return jsonify({'success': True, 'message': 'Company settings updated successfully.'}), 200
-    except Exception as e:
+    except Exception:
         conn.rollback()
-        return jsonify({'error': f'Failed to update settings: {str(e)}'}), 500
+        logger.exception("Failed to update company settings for %s", company_id)
+        return jsonify({'error': 'Failed to update settings.'}), 500
     finally:
         conn.close()
 

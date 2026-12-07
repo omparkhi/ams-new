@@ -77,18 +77,376 @@ def parse_time_range(time_range):
 def calculate_hours(in_time, out_time):
     """
     Calculate hours worked between check-in and check-out timestamps.
+    Handles cross-midnight overnight shifts safely.
     """
     if not in_time or not out_time:
         return ''
     try:
-        t1 = datetime.strptime(in_time, '%H:%M:%S')
-        t2 = datetime.strptime(out_time, '%H:%M:%S')
+        t1 = datetime.strptime(in_time[:8], '%H:%M:%S' if len(in_time) >= 8 else '%H:%M')
+        t2 = datetime.strptime(out_time[:8], '%H:%M:%S' if len(out_time) >= 8 else '%H:%M')
         diff = (t2 - t1).total_seconds()
         if diff < 0:
             diff += 86400
         return f"{diff / 3600:.2f}"
     except Exception:
         return ''
+
+
+def _parse_time_obj(val, default_str='09:00:00'):
+    raw = str(val or default_str).strip()
+    for fmt in ('%H:%M:%S', '%H:%M'):
+        try:
+            return datetime.strptime(raw, fmt).time()
+        except ValueError:
+            continue
+    return datetime.strptime(default_str, '%H:%M:%S').time()
+
+
+def parse_record_date(date_str):
+    """Parse DD/MM/YYYY or YYYY-MM-DD date string into a date object."""
+    s = str(date_str or '').strip()
+    for fmt in ('%d/%m/%Y', '%Y-%m-%d'):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def get_company_attendance_policy(company_id, conn=None):
+    """Load shift & edge-case attendance policy for a tenant company."""
+    policy = {
+        'check_in_time': '09:00:00',
+        'check_out_time': '18:00:00',
+        'required_hours': 8.0,
+        'grace_minutes': 30,
+        'half_day_min_hours': 3.5,
+        'min_checkout_cooldown': 15,
+        'strict_half_day_lock': False,
+        'missed_checkout_rule': 'half_day',
+        'block_after_shift_end': True,
+        'bypass_geofence_admin_kiosk': True,
+        'is_overnight_shift': False,
+    }
+    own_conn = conn is None
+    if own_conn:
+        conn = get_db_connection()
+    if not conn:
+        return policy
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT "Check In Time", "Check Out Time", "Required Hours",
+                   "Grace Minutes", "Half Day Min Hours", "Min Checkout Cooldown",
+                   "Strict Half Day Lock", "Missed Checkout Rule",
+                   "Block After Shift End", "Bypass Geofence Admin Kiosk"
+            FROM Companies
+            WHERE "Company ID" = ?
+        """, (company_id,))
+        row = cursor.fetchone()
+        if row:
+            policy['check_in_time'] = (row.get('Check In Time') or '09:00:00')
+            policy['check_out_time'] = (row.get('Check Out Time') or '18:00:00')
+            try:
+                policy['required_hours'] = max(0.5, float(row.get('Required Hours') or 8.0))
+            except (TypeError, ValueError):
+                policy['required_hours'] = 8.0
+            try:
+                policy['grace_minutes'] = max(0, min(360, int(row.get('Grace Minutes') if row.get('Grace Minutes') is not None else 30)))
+            except (TypeError, ValueError):
+                policy['grace_minutes'] = 30
+            try:
+                policy['half_day_min_hours'] = max(0.5, float(row.get('Half Day Min Hours') or 3.5))
+            except (TypeError, ValueError):
+                policy['half_day_min_hours'] = 3.5
+            try:
+                policy['min_checkout_cooldown'] = max(0, min(480, int(row.get('Min Checkout Cooldown') if row.get('Min Checkout Cooldown') is not None else 15)))
+            except (TypeError, ValueError):
+                policy['min_checkout_cooldown'] = 15
+            policy['strict_half_day_lock'] = bool(row.get('Strict Half Day Lock') in (1, True, '1', 'true', 'True'))
+            rule = str(row.get('Missed Checkout Rule') or 'half_day').strip().lower()
+            policy['missed_checkout_rule'] = rule if rule in ('half_day', 'absent') else 'half_day'
+            block_val = row.get('Block After Shift End')
+            policy['block_after_shift_end'] = True if block_val is None else bool(block_val in (1, True, '1', 'true', 'True'))
+            bypass_val = row.get('Bypass Geofence Admin Kiosk')
+            policy['bypass_geofence_admin_kiosk'] = True if bypass_val is None else bool(bypass_val in (1, True, '1', 'true', 'True'))
+
+            in_t = _parse_time_obj(policy['check_in_time'], '09:00:00')
+            out_t = _parse_time_obj(policy['check_out_time'], '18:00:00')
+            policy['is_overnight_shift'] = (out_t <= in_t)
+    except Exception as e:
+        logger.warning(f"Could not load attendance policy for {company_id}: {e}")
+    finally:
+        if own_conn and conn:
+            conn.close()
+    return policy
+
+
+def _get_shift_window(now_dt, policy):
+    """Return (shift_start_dt, shift_end_dt) covering now_dt, supporting overnight shifts."""
+    in_t = _parse_time_obj(policy['check_in_time'], '09:00:00')
+    out_t = _parse_time_obj(policy['check_out_time'], '18:00:00')
+    if policy.get('is_overnight_shift'):
+        # If current time is early morning before shift end (+ 2h buffer), shift started yesterday
+        morning_cutoff = (datetime.combine(now_dt.date(), out_t) + timedelta(hours=2)).time()
+        if now_dt.time() <= morning_cutoff:
+            start_date = now_dt.date() - timedelta(days=1)
+        else:
+            start_date = now_dt.date()
+        shift_start = datetime.combine(start_date, in_t)
+        shift_end = datetime.combine(start_date + timedelta(days=1), out_t)
+    else:
+        shift_start = datetime.combine(now_dt.date(), in_t)
+        shift_end = datetime.combine(now_dt.date(), out_t)
+    return shift_start, shift_end
+
+
+def evaluate_checkin_policy(now_dt, policy):
+    """
+    Evaluate check-in timing against shift start, grace window, and shift-end cutoff.
+    Returns (allowed, block_message, checkin_flag, day_status, expected_checkout).
+    """
+    shift_start, shift_end = _get_shift_window(now_dt, policy)
+    expected_checkout = policy.get('check_out_time', '18:00:00')
+
+    if policy.get('block_after_shift_end', True):
+        # Block check-in after shift end OR within final 30 minutes of shift end
+        latest_allowed = shift_end - timedelta(minutes=30)
+        if now_dt > shift_end:
+            return (
+                False,
+                f"Shift check-in closed (shift ended at {format_time_ist(expected_checkout, include_seconds=False)}). Please contact your administrator.",
+                'Late',
+                'Absent',
+                expected_checkout,
+            )
+        if shift_end > shift_start + timedelta(minutes=60) and now_dt > latest_allowed:
+            return (
+                False,
+                f"Check-in window closed within 30 minutes of shift end ({format_time_ist(expected_checkout, include_seconds=False)}). Please contact your administrator.",
+                'Late',
+                'Absent',
+                expected_checkout,
+            )
+
+    grace_deadline = shift_start + timedelta(minutes=int(policy.get('grace_minutes', 30)))
+    if now_dt <= grace_deadline:
+        return True, '', 'On Time', 'Full Day', expected_checkout
+    return True, '', 'Late', 'Half Day', expected_checkout
+
+
+def evaluate_checkout_policy(checkin_flag, hours_worked, policy):
+    """
+    Compute final (status, day_status) at check-out using explicit hours & late lock.
+    Late check-in never upgrades back to Full Day automatically.
+    Working less than Half Day Min Hours yields Short Attendance (0 credit).
+    """
+    try:
+        hrs = float(hours_worked or 0.0)
+    except (TypeError, ValueError):
+        hrs = 0.0
+
+    req_hours = float(policy.get('required_hours', 8.0))
+    half_min = float(policy.get('half_day_min_hours', 3.5))
+
+    if hrs < half_min:
+        return 'Absent', 'Short Attendance'
+    if str(checkin_flag or '').strip().lower() == 'late':
+        return 'Present', 'Half Day'
+    if hrs >= req_hours:
+        return 'Present', 'Full Day'
+    return 'Present', 'Half Day'
+
+
+def classify_day_grade(status_str, day_status_str, in_time_str=''):
+    """
+    Shared grading classifier across Excel exports, Payroll, and Member stats.
+    Returns 'P' (Full Day), 'H' (Half Day), or 'A' (Absent / Short Attendance / Pending Regularization).
+    """
+    if not in_time_str:
+        return 'A'
+    ds = (day_status_str or '').strip().lower()
+    st = (status_str or '').strip().lower()
+    if st == 'absent' or ds in ('absent', 'short attendance', 'pending regularization'):
+        return 'A'
+    if ds == 'half day' or st == 'half day':
+        return 'H'
+    if ds in ('full day', 'present') or st == 'present':
+        return 'P'
+    return 'A'
+
+
+def check_checkout_eligibility(checkin_time_str, record_date_str, now_dt, policy):
+    """
+    Verify whether enough time has elapsed since check-in for a valid check-out.
+    Supports both standard cooldown (default 15m) and Strict Half-Day Timer Lock.
+    Returns (allowed, remaining_seconds, message).
+    """
+    rec_date = parse_record_date(record_date_str) or now_dt.date()
+    in_t = _parse_time_obj(checkin_time_str, '09:00:00')
+    checkin_dt = datetime.combine(rec_date, in_t)
+    elapsed_sec = max(0, int((now_dt - checkin_dt).total_seconds()))
+
+    if policy.get('strict_half_day_lock'):
+        required_sec = int(float(policy.get('half_day_min_hours', 3.5)) * 3600)
+        label = f"minimum half-day requirement ({policy.get('half_day_min_hours', 3.5)} hrs)"
+    else:
+        required_sec = int(policy.get('min_checkout_cooldown', 15)) * 60
+        label = f"{int(policy.get('min_checkout_cooldown', 15))}-minute cooldown"
+
+    if elapsed_sec < required_sec:
+        rem_sec = required_sec - elapsed_sec
+        rem_mins = (rem_sec + 59) // 60
+        hrs_part, mins_part = divmod(rem_mins, 60)
+        rem_str = f"{hrs_part}h {mins_part}m" if hrs_part > 0 else f"{mins_part} min"
+        msg = (
+            f"Check-In already recorded at {format_time_ist(checkin_time_str)}. "
+            f"Check-Out unlocks in {rem_str} ({label})."
+        )
+        return False, rem_sec, msg
+    return True, 0, ''
+
+
+def find_open_overnight_record(company_id, user_name, now_dt, policy, conn=None):
+    """
+    For overnight shifts (e.g. 22:00 -> 06:00), locate an open check-in from yesterday
+    within an 18-hour window so morning scans close the night shift instead of starting a new check-in.
+    """
+    if not policy.get('is_overnight_shift'):
+        return None
+    own_conn = conn is None
+    if own_conn:
+        conn = get_db_connection()
+    if not conn:
+        return None
+    try:
+        yday = now_dt.date() - timedelta(days=1)
+        dmy = yday.strftime('%d/%m/%Y')
+        ymd = yday.strftime('%Y-%m-%d')
+        clean_id = company_id.replace(" ", "_")
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT date, in_time, out_time, checkin_flag
+            FROM AttendanceRecords
+            WHERE (company_id = ? OR company_id = ?)
+              AND user_name = ?
+              AND date IN (?, ?)
+              AND COALESCE(in_time, '') != ''
+              AND COALESCE(out_time, '') = ''
+              AND COALESCE(is_auto_closed, 0) = 0
+            LIMIT 1
+        """, (company_id, clean_id, user_name, dmy, ymd))
+        row = cursor.fetchone()
+        if row:
+            rec_date = parse_record_date(row['date']) or yday
+            in_t = _parse_time_obj(row['in_time'], '22:00:00')
+            checkin_dt = datetime.combine(rec_date, in_t)
+            if 0 <= (now_dt - checkin_dt).total_seconds() <= 18 * 3600:
+                return dict(row)
+    except Exception as e:
+        logger.warning(f"Error looking up overnight record for {user_name}: {e}")
+    finally:
+        if own_conn and conn:
+            conn.close()
+    return None
+
+
+def reconcile_missed_checkouts(company_ids):
+    """
+    Flag past-date open check-ins (where out_time is empty) as Missed Checkout so they
+    never receive free Full Present / Full Salary without admin regularization.
+    """
+    if not company_ids:
+        return 0
+    if isinstance(company_ids, str):
+        company_ids = [company_ids]
+
+    expanded = []
+    for cid in company_ids:
+        if cid:
+            expanded.append(cid)
+            clean = cid.replace(" ", "_")
+            if clean != cid:
+                expanded.append(clean)
+    expanded = list(dict.fromkeys(expanded))
+    if not expanded:
+        return 0
+
+    conn = get_db_connection()
+    if not conn:
+        return 0
+
+    now_ist = get_ist_now()
+    today_ist = now_ist.date()
+    updated_count = 0
+
+    try:
+        cursor = conn.cursor()
+        placeholders = ', '.join(['?'] * len(expanded))
+        cursor.execute(f"""
+            SELECT id, company_id, date, in_time
+            FROM AttendanceRecords
+            WHERE company_id IN ({placeholders})
+              AND COALESCE(in_time, '') != ''
+              AND COALESCE(out_time, '') = ''
+              AND COALESCE(is_auto_closed, 0) = 0
+        """, tuple(expanded))
+        open_rows = cursor.fetchall()
+        if not open_rows:
+            return 0
+
+        policy_cache = {}
+        for r in open_rows:
+            cid = r['company_id']
+            if cid not in policy_cache:
+                policy_cache[cid] = get_company_attendance_policy(cid, conn=conn)
+            pol = policy_cache[cid]
+
+            rec_date = parse_record_date(r['date'])
+            if not rec_date:
+                continue
+
+            is_missed = False
+            if pol.get('is_overnight_shift'):
+                in_t = _parse_time_obj(r['in_time'], '22:00:00')
+                elapsed_hrs = (now_ist - datetime.combine(rec_date, in_t)).total_seconds() / 3600.0
+                is_missed = elapsed_hrs > 18.0
+            else:
+                is_missed = rec_date < today_ist
+
+            if not is_missed:
+                continue
+
+            if pol.get('missed_checkout_rule') == 'absent':
+                new_status = 'Absent'
+                new_day_status = 'Pending Regularization'
+            else:
+                new_status = 'Present'
+                new_day_status = 'Half Day'
+
+            cursor.execute("""
+                UPDATE AttendanceRecords
+                SET status = ?,
+                    day_status = ?,
+                    hours = '0',
+                    checkout_status = 'Missed Checkout',
+                    is_auto_closed = 1
+                WHERE id = ?
+            """, (new_status, new_day_status, r['id']))
+            updated_count += 1
+
+        if updated_count:
+            conn.commit()
+    except Exception as e:
+        logger.warning(f"Error reconciling missed checkouts: {e}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    finally:
+        conn.close()
+    return updated_count
 
 
 def read_attendance_from_db(company_id):
@@ -108,7 +466,7 @@ def read_attendance_from_db(company_id):
         # 1. Primary Query: Normalized AttendanceRecords Table
         cursor.execute("""
             SELECT user_name, date, in_time, out_time, status, expected_checkout, hours, day_status,
-                   punch_distance_meters, punch_ip, location_status
+                   punch_distance_meters, punch_ip, location_status, checkin_flag, checkout_status
             FROM AttendanceRecords
             WHERE company_id = ? OR company_id = ?
             ORDER BY date DESC, user_name ASC
@@ -128,7 +486,9 @@ def read_attendance_from_db(company_id):
                     r['day_status'] or 'Absent',
                     r.get('punch_distance_meters'),
                     r.get('punch_ip') or '',
-                    r.get('location_status') or 'Verified'
+                    r.get('location_status') or 'Verified',
+                    r.get('checkin_flag') or 'On Time',
+                    r.get('checkout_status') or 'Normal',
                 ])
             conn.close()
             return attendance
@@ -227,83 +587,104 @@ def update_attendance_in_db(company_id, attendance):
         logger.error(f"Error in update_attendance_in_db for {company_id}: {e}")
 
 
-def log_attendance(company_id, name, action):
+def log_attendance(company_id, name, action, target_date_str=None, now_dt=None, bypass_cutoff=False):
     """
-    Logs attendance check-in or check-out for an employee in the normalized AttendanceRecords.
-    Uses true India Standard Time (UTC+5:30) and organization shift settings.
+    Logs attendance check-in or check-out for a member directly with single-row SQL
+    in AttendanceRecords (O(1) per punch, zero full-table rewrites).
+    Enforces IST shift timing, configurable grace window, half-day lock, and shift-end cutoff.
     """
-    now = get_ist_now()
-    date_str = now.strftime('%d/%m/%Y')
+    now = now_dt or get_ist_now()
+    date_str = target_date_str or now.strftime('%d/%m/%Y')
     time_str = now.strftime('%H:%M:%S')
+    clean_id = company_id.replace(" ", "_")
 
-    # Fetch company shift settings (default to 09:00:00 / 18:00:00 if not set)
-    checkin_target = '09:00:00'
-    checkout_target = '18:00:00'
-    req_hours = 8.0
+    conn = get_db_connection()
+    if not conn:
+        return False, 'Database unavailable.', 'Absent'
+
     try:
-        conn = get_db_connection()
-        if conn:
-            cursor = conn.cursor()
-            cursor.execute('SELECT "Check In Time", "Check Out Time", "Required Hours" FROM Companies WHERE "Company ID" = ?', (company_id,))
-            c_row = cursor.fetchone()
-            if c_row:
-                checkin_target = c_row['Check In Time'] or '09:00:00'
-                checkout_target = c_row['Check Out Time'] or '18:00:00'
-                try:
-                    req_hours = float(c_row['Required Hours'] or 8.0)
-                except ValueError:
-                    req_hours = 8.0
-            conn.close()
-    except Exception as e:
-        logger.warning(f"Could not load shift settings for {company_id}: {e}")
+        policy = get_company_attendance_policy(company_id, conn=conn)
+        cursor = conn.cursor()
 
-    attendance = read_attendance_from_db(company_id)
-    today_records = [r for r in attendance if r[0] == name and r[1] == date_str]
+        cursor.execute("""
+            SELECT id, company_id, in_time, out_time, status, expected_checkout, hours, day_status, checkin_flag
+            FROM AttendanceRecords
+            WHERE (company_id = ? OR company_id = ?) AND user_name = ? AND date = ?
+            LIMIT 1
+        """, (company_id, clean_id, name, date_str))
+        existing = cursor.fetchone()
 
-    def determine_checkout_and_status(checkin_time_str):
-        try:
-            target_dt = datetime.strptime(checkin_target, '%H:%M:%S').time()
-            actual_dt = datetime.strptime(checkin_time_str, '%H:%M:%S').time()
-
-            # Up to 60 minutes after shift start is considered Full Day, otherwise Half Day
-            shift_start_combined = datetime.combine(now.date(), target_dt)
-            grace_limit = (shift_start_combined + timedelta(minutes=60)).time()
-
-            if actual_dt <= grace_limit:
-                return checkout_target, 'Full Day'
-            else:
-                return checkout_target, 'Half Day'
-        except Exception:
-            return checkout_target, 'Full Day'
-
-    if not today_records:
         if action == 'checkin':
-            expected_checkout, day_status = determine_checkout_and_status(time_str)
-            attendance.append([name, date_str, time_str, '', 'Present', expected_checkout, '', day_status])
-            update_attendance_in_db(company_id, attendance)
-            return True, expected_checkout, day_status
-    else:
-        last = today_records[-1]
-        if action == 'checkout' and last[2] and not last[3]:
-            last[3] = time_str
-            last[6] = calculate_hours(last[2], time_str)
-            try:
-                hrs_float = float(last[6]) if last[6] else 0.0
-                if hrs_float >= req_hours * 0.75:
-                    last[7] = 'Full Day'
-                else:
-                    last[7] = 'Half Day'
-            except (ValueError, TypeError):
-                pass
-            update_attendance_in_db(company_id, attendance)
-            return True, last[6], last[7]
-        elif action == 'checkin' and not last[2]:
-            last[2] = time_str
-            last[5], last[7] = determine_checkout_and_status(time_str)
-            update_attendance_in_db(company_id, attendance)
-            return True, last[5], last[7]
+            if existing and existing.get('in_time'):
+                return False, f"Already checked in for {date_str}.", existing.get('day_status') or 'Full Day'
 
-    return False, '', last[7] if today_records else 'Full Day'
+            allowed, block_msg, checkin_flag, day_status, expected_checkout = evaluate_checkin_policy(now, policy)
+            if not allowed and not bypass_cutoff:
+                return False, block_msg, 'Absent'
+            if not allowed and bypass_cutoff:
+                # Admin manual override after shift cutoff keeps accurate On Time/Late flag
+                shift_start, _ = _get_shift_window(now, policy)
+                grace_deadline = shift_start + timedelta(minutes=int(policy.get('grace_minutes', 30)))
+                checkin_flag = 'On Time' if now <= grace_deadline else 'Late'
+                day_status = 'Full Day' if checkin_flag == 'On Time' else 'Half Day'
+
+            row_comp_id = existing['company_id'] if existing else company_id
+            if existing:
+                cursor.execute("""
+                    UPDATE AttendanceRecords
+                    SET in_time = ?, status = 'Present', expected_checkout = ?, day_status = ?,
+                        checkin_flag = ?, checkout_status = 'Normal', is_auto_closed = 0
+                    WHERE id = ?
+                """, (time_str, expected_checkout, day_status, checkin_flag, existing['id']))
+            else:
+                cursor.execute("""
+                    INSERT INTO AttendanceRecords
+                    (company_id, user_name, date, in_time, out_time, status, expected_checkout, hours, day_status, checkin_flag, checkout_status, is_auto_closed)
+                    VALUES (?, ?, ?, ?, '', 'Present', ?, '', ?, ?, 'Normal', 0)
+                    ON CONFLICT(company_id, user_name, date) DO UPDATE SET
+                        in_time = excluded.in_time,
+                        status = 'Present',
+                        expected_checkout = excluded.expected_checkout,
+                        day_status = excluded.day_status,
+                        checkin_flag = excluded.checkin_flag,
+                        checkout_status = 'Normal',
+                        is_auto_closed = 0
+                """, (row_comp_id, name, date_str, time_str, expected_checkout, day_status, checkin_flag))
+            conn.commit()
+            return True, expected_checkout, day_status
+
+        if action == 'checkout':
+            if not existing or not existing.get('in_time') or existing.get('out_time'):
+                cur_status = existing.get('day_status') if existing else 'Full Day'
+                return False, 'No open check-in found to close.', cur_status
+
+            in_time = existing['in_time']
+            hours_str = calculate_hours(in_time, time_str) or '0'
+            checkin_flag = existing.get('checkin_flag') or 'On Time'
+            # Preserve existing Late lock if record was originally marked Half Day at check-in
+            if checkin_flag == 'On Time' and (existing.get('day_status') or '') == 'Half Day':
+                checkin_flag = 'Late'
+
+            new_status, new_day_status = evaluate_checkout_policy(checkin_flag, hours_str, policy)
+            cursor.execute("""
+                UPDATE AttendanceRecords
+                SET out_time = ?, status = ?, hours = ?, day_status = ?,
+                    checkin_flag = ?, checkout_status = 'Normal', is_auto_closed = 0
+                WHERE id = ?
+            """, (time_str, new_status, hours_str, new_day_status, checkin_flag, existing['id']))
+            conn.commit()
+            return True, hours_str, new_day_status
+
+        return False, 'Unsupported attendance action.', 'Absent'
+    except Exception as e:
+        logger.error(f"Error in log_attendance for {company_id}/{name}: {e}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False, f'Attendance database error: {str(e)}', 'Absent'
+    finally:
+        conn.close()
 
 
 @lru_cache(maxsize=128)

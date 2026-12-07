@@ -59,24 +59,41 @@ def list_branches(current_user):
         today_dmy = now_ist.strftime('%d/%m/%Y')
         today_ymd = now_ist.strftime('%Y-%m-%d')
 
+        user_counts = {}
+        att_counts = {}
+        branch_ids = [r['Company ID'] for r in rows]
+        if branch_ids:
+            placeholders = ', '.join(['?'] * len(branch_ids))
+            cursor.execute(
+                f'SELECT "Company ID" as cid, COUNT(*) as count FROM Users WHERE "Company ID" IN ({placeholders}) GROUP BY "Company ID"',
+                tuple(branch_ids)
+            )
+            for uc in cursor.fetchall():
+                user_counts[uc['cid']] = int(uc['count'] or 0)
+
+            att_ids = list({cid for bid in branch_ids for cid in (bid, bid.replace(' ', '_'))})
+            att_placeholders = ', '.join(['?'] * len(att_ids))
+            cursor.execute(
+                f"""
+                SELECT company_id, COUNT(*) as count
+                FROM AttendanceRecords
+                WHERE company_id IN ({att_placeholders})
+                  AND (date = ? OR date = ?)
+                  AND (status = 'Present' OR day_status = 'Present' OR (in_time IS NOT NULL AND in_time != ''))
+                GROUP BY company_id
+                """,
+                tuple(att_ids) + (today_dmy, today_ymd)
+            )
+            for ac in cursor.fetchall():
+                att_counts[ac['company_id']] = int(ac['count'] or 0)
+
         branches = []
         for r in rows:
             b_id = r['Company ID']
             is_hq = (r['Parent Company ID'] is None or r['Parent Company ID'] == '')
 
-            # Enrolled users in this branch
-            cursor.execute('SELECT COUNT(*) as count FROM Users WHERE "Company ID" = ?', (b_id,))
-            user_cnt_row = cursor.fetchone()
-            total_users = user_cnt_row['count'] if user_cnt_row else 0
-
-            # Today's present count from AttendanceRecords
-            cursor.execute("""
-                SELECT COUNT(*) as count 
-                FROM AttendanceRecords 
-                WHERE company_id = ? AND (date = ? OR date = ?) AND (status = 'Present' OR day_status = 'Present' OR (in_time IS NOT NULL AND in_time != ''))
-            """, (b_id, today_dmy, today_ymd))
-            att_cnt_row = cursor.fetchone()
-            today_present = att_cnt_row['count'] if att_cnt_row else 0
+            total_users = user_counts.get(b_id, 0)
+            today_present = att_counts.get(b_id, att_counts.get(b_id.replace(' ', '_'), 0))
 
             att_rate = round((today_present / total_users * 100), 1) if total_users > 0 else 0
 

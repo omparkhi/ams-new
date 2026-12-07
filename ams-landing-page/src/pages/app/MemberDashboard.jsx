@@ -23,7 +23,15 @@ const resolveImageUrl = (url) => {
     return url;
   }
   const apiOrigin = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000/api').replace(/\/api\/?$/, '');
-  return `${apiOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
+  const fullUrl = `${apiOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
+  if (url.includes('/api/attendance/snapshot/')) {
+    const token = localStorage.getItem('ams_token');
+    if (token) {
+      const sep = fullUrl.includes('?') ? '&' : '?';
+      return `${fullUrl}${sep}token=${encodeURIComponent(token)}`;
+    }
+  }
+  return fullUrl;
 };
 
 const formatINR = (num) => {
@@ -192,6 +200,33 @@ export default function MemberDashboard() {
   const todayInfo = dashData?.today || {};
   const monthly = dashData?.monthly_summary || {};
   const records = dashData?.records || [];
+  const missedCheckouts = dashData?.missed_checkouts || [];
+
+  // Live remaining countdown for Check-Out cooldown / strict half-day lock
+  const checkoutLockStatus = (() => {
+    if (!todayInfo.allow_checkout || !todayInfo.raw_checkin) return null;
+    const parts = String(todayInfo.raw_checkin).split(':').map(Number);
+    if (parts.length < 2 || parts.some(Number.isNaN)) return null;
+
+    const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+    const checkinSec = parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
+    const nowSec = istNow.getUTCHours() * 3600 + istNow.getUTCMinutes() * 60 + istNow.getUTCSeconds();
+    const elapsedSec = nowSec >= checkinSec ? (nowSec - checkinSec) : (nowSec + 86400 - checkinSec);
+
+    const requiredSec = orgInfo.strict_half_day_lock
+      ? Math.round(Number(orgInfo.half_day_min_hours || 3.5) * 3600)
+      : Math.round(Number(orgInfo.min_checkout_cooldown ?? 15) * 60);
+
+    if (elapsedSec >= requiredSec) return null;
+    const remSec = requiredSec - elapsedSec;
+    const remMins = Math.ceil(remSec / 60);
+    const hrs = Math.floor(remMins / 60);
+    const mins = remMins % 60;
+    return {
+      isStrict: Boolean(orgInfo.strict_half_day_lock),
+      remainingText: hrs > 0 ? `${hrs}h ${mins}m` : `${mins} min`
+    };
+  })();
 
   return (
     <div className="modern-layout">
@@ -313,6 +348,29 @@ export default function MemberDashboard() {
                     </button>
                   </div>
 
+                  {/* Missed Check-Out Warning Banner */}
+                  {missedCheckouts.length > 0 && (
+                    <div style={{
+                      background: '#FEF3C7',
+                      border: '1px solid #F59E0B',
+                      color: '#92400E',
+                      borderRadius: '12px',
+                      padding: '12px 16px',
+                      fontSize: '0.86rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      flexWrap: 'wrap'
+                    }}>
+                      <div>
+                        <strong>Missed Check-Out Alert:</strong> Check-out was not recorded on{' '}
+                        <strong>{missedCheckouts.map((m) => m.date).slice(0, 3).join(', ')}</strong>{' '}
+                        ({missedCheckouts[0]?.day_status || 'Half Day'}). Please contact your administrator if this needs regularization.
+                      </div>
+                    </div>
+                  )}
+
                   {/* Personal KPI Grid (Clean Payroll Style) */}
                   <div className="payroll-kpi-grid">
                     <div className="payroll-kpi-card">
@@ -418,6 +476,25 @@ export default function MemberDashboard() {
                   <p className="card-subtitle" style={{ maxWidth: '460px', margin: '0 auto 12px auto', fontSize: '0.84rem' }}>
                     Look directly into your camera. Organization geofencing and Wi-Fi policies are verified automatically.
                   </p>
+
+                  {checkoutLockStatus && (
+                    <div style={{
+                      maxWidth: '460px',
+                      margin: '0 auto 14px auto',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      background: '#EEF2FF',
+                      border: '1px solid #C7D2FE',
+                      color: '#4338CA',
+                      fontSize: '0.82rem',
+                      fontWeight: 600
+                    }}>
+                      ⏳ Check-Out unlocks in <strong>{checkoutLockStatus.remainingText}</strong>{' '}
+                      ({checkoutLockStatus.isStrict
+                        ? `Minimum ${orgInfo.half_day_min_hours || 3.5} hrs half-day lock`
+                        : `${orgInfo.min_checkout_cooldown ?? 15}-min double-scan protection`})
+                    </div>
+                  )}
 
                   <div className="video-view-wrap">
                     <video ref={videoRef} width="640" height="480" autoPlay playsInline muted />

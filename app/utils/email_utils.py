@@ -13,10 +13,11 @@ import datetime
 import urllib.request
 import urllib.error
 import jwt
+from app.utils.crypto_utils import get_jwt_secret
 
 logger = logging.getLogger(__name__)
 
-JWT_SECRET = os.getenv('JWT_SECRET', 'ams-jwt-secret-key-2026-production')
+JWT_SECRET = get_jwt_secret()
 BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email'
 VALID_OTP_PURPOSES = ('org_signup', 'member_signup', 'branch_setup')
 OTP_RESEND_COOLDOWN_SECONDS = 45

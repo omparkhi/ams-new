@@ -1,3 +1,4 @@
+import os
 import math
 import socket
 import logging
@@ -50,24 +51,23 @@ def calculate_haversine_distance(lat1, lon1, lat2, lon2):
 def extract_client_ip(request):
     """
     Extracts the client's public or office network IP address from incoming Flask request.
-    Handles proxies, load balancers (Vercel, Render, Cloudflare), and direct connections.
-    If accessing locally via loopback (127.0.0.1), resolves to the actual Wi-Fi LAN IP (e.g. 192.168.x.x).
+    Relies on Werkzeug ProxyFix (x_for=1) for request.remote_addr so spoofed headers are ignored.
+    CF-Connecting-IP is only honored when TRUST_CLOUDFLARE=1 is explicitly configured.
     """
     try:
-        # Check standard reverse proxy headers
-        if 'CF-Connecting-IP' in request.headers:
-            return request.headers['CF-Connecting-IP'].strip()
-        
-        if 'X-Forwarded-For' in request.headers:
-            forwarded = request.headers['X-Forwarded-For']
-            # First IP in the list is the original client IP
-            return forwarded.split(',')[0].strip()
-        
-        if 'X-Real-IP' in request.headers:
-            return request.headers['X-Real-IP'].strip()
-            
-        ip = request.remote_addr or '127.0.0.1'
-        # If request came from localhost/loopback, detect the actual active LAN Wi-Fi adapter IP
+        if os.getenv('TRUST_CLOUDFLARE', '').strip().lower() in ('1', 'true', 'yes'):
+            cf_ip = request.headers.get('CF-Connecting-IP', '').strip()
+            if cf_ip:
+                return cf_ip
+
+        ip = (request.remote_addr or '').strip()
+        if not ip and 'X-Forwarded-For' in request.headers:
+            # Rightmost non-empty hop if ProxyFix didn't populate remote_addr
+            ip = request.headers['X-Forwarded-For'].split(',')[-1].strip()
+        if not ip:
+            ip = '127.0.0.1'
+
+        # If accessing locally via loopback, resolve active Wi-Fi LAN IP
         if ip in ('127.0.0.1', '::1', 'localhost'):
             lan_ip = get_lan_ip()
             if lan_ip and lan_ip != '127.0.0.1':
