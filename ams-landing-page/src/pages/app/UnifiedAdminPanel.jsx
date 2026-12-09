@@ -354,9 +354,13 @@ export default function UnifiedAdminPanel() {
         setClassroomStats(todayLecRes.stats || null);
         if (todayLecRes.active_session?.subject_id) {
           setSelectedSubjectId(String(todayLecRes.active_session.subject_id));
+        } else if (sList.length > 0) {
+          setSelectedSubjectId((prev) => (prev && sList.some((s) => String(s.id) === prev) ? prev : String(sList[0].id)));
         } else {
           setSelectedSubjectId('');
         }
+      } else if (sList.length > 0) {
+        setSelectedSubjectId((prev) => (prev && sList.some((s) => String(s.id) === prev) ? prev : String(sList[0].id)));
       } else {
         setSelectedSubjectId('');
       }
@@ -794,7 +798,6 @@ export default function UnifiedAdminPanel() {
       await api.endLecture({
         branch_id: selectedBranchFilter !== 'all' ? selectedBranchFilter : ''
       });
-      setSelectedSubjectId('');
       await loadClassroomData();
     } catch (err) {
       alert(err.message || 'Failed to end lecture session.');
@@ -1091,6 +1094,7 @@ export default function UnifiedAdminPanel() {
 
   const renderLectureControlBar = () => {
     if (!isClassroomMode) return null;
+    const isSelectedCurrentlyLive = Boolean(activeLecture && String(activeLecture.subject_id) === String(selectedSubjectId));
     return (
       <div className="payroll-filter-bar" style={{ marginBottom: '18px' }}>
         <div className="payroll-controls-left" style={{ flexWrap: 'wrap', gap: '12px' }}>
@@ -1099,32 +1103,23 @@ export default function UnifiedAdminPanel() {
             <select
               className="payroll-input"
               value={selectedSubjectId}
-              onChange={(e) => {
-                const val = e.target.value;
-                setSelectedSubjectId(val);
-                if (val) handleStartLecture(val);
-              }}
+              onChange={(e) => setSelectedSubjectId(e.target.value)}
               disabled={lectureBusy || classroomSubjects.length === 0}
-              style={{ minWidth: '210px' }}
+              style={{ minWidth: '190px' }}
             >
               {classroomSubjects.length === 0 ? (
                 <option value="">No subjects added yet</option>
               ) : (
-                <>
-                  {!activeLecture && (
-                    <option value="">-- Select Subject to Start Lecture --</option>
-                  )}
-                  {classroomSubjects.map((s) => (
-                    <option key={s.id} value={String(s.id)}>
-                      {s.name}{s.code ? ` (${s.code})` : ''}
-                    </option>
-                  ))}
-                </>
+                classroomSubjects.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name}{s.code ? ` (${s.code})` : ''}
+                  </option>
+                ))
               )}
             </select>
           </div>
 
-          {classroomSubjects.length === 0 && (
+          {classroomSubjects.length === 0 ? (
             <button
               type="button"
               className="btn-solid-primary"
@@ -1132,12 +1127,15 @@ export default function UnifiedAdminPanel() {
             >
               + Add Subjects First
             </button>
-          )}
-
-          {lectureBusy && (
-            <span style={{ fontSize: '0.82rem', color: '#5B50E5', fontWeight: 600 }}>
-              Updating lecture...
-            </span>
+          ) : !isSelectedCurrentlyLive && (
+            <button
+              type="button"
+              className="btn-solid-primary"
+              disabled={lectureBusy || !selectedSubjectId}
+              onClick={() => handleStartLecture()}
+            >
+              {lectureBusy ? 'Starting...' : 'Start Lecture'}
+            </button>
           )}
 
           {activeLecture && (
@@ -3489,26 +3487,28 @@ export default function UnifiedAdminPanel() {
                   <select
                     className="payroll-input"
                     value={selectedSubjectId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedSubjectId(val);
-                      if (val) handleStartLecture(val);
-                    }}
+                    onChange={(e) => setSelectedSubjectId(e.target.value)}
                     disabled={lectureBusy || classroomSubjects.length === 0}
                   >
                     {classroomSubjects.length === 0 ? (
                       <option value="">No subjects configured</option>
                     ) : (
-                      <>
-                        {!activeLecture && (
-                          <option value="">-- Select Subject to Start Lecture --</option>
-                        )}
-                        {classroomSubjects.map((s) => (
-                          <option key={s.id} value={String(s.id)}>{s.name}</option>
-                        ))}
-                      </>
+                      classroomSubjects.map((s) => (
+                        <option key={s.id} value={String(s.id)}>{s.name}</option>
+                      ))
                     )}
                   </select>
+                  {classroomSubjects.length > 0 && (!activeLecture || String(activeLecture.subject_id) !== String(selectedSubjectId)) && (
+                    <button
+                      type="button"
+                      className="btn-solid-primary"
+                      disabled={lectureBusy || !selectedSubjectId}
+                      onClick={() => handleStartLecture()}
+                      style={{ padding: '7px 14px', fontSize: '0.82rem' }}
+                    >
+                      {lectureBusy ? 'Starting...' : 'Start Lecture'}
+                    </button>
+                  )}
                   {activeLecture && (
                     <>
                       <span className="payroll-status-badge approved">
