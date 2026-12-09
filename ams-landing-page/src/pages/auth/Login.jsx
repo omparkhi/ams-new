@@ -31,6 +31,8 @@ export default function Login() {
           company_name: loggedInUser.company_name || '',
           branch_name: loggedInUser.branch_name || '',
           username: loggedInUser.username || '',
+          organization_type: loggedInUser.organization_type || 'corporate',
+          attendance_mode: loggedInUser.attendance_mode || 'daily_shift',
           slug: loggedInUser.slug || '',
           kiosk_pin: loggedInUser.kiosk_pin || '123456',
           is_branch_onboarding: true

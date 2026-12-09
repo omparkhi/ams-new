@@ -5,7 +5,9 @@ Database utilities and multi-tenant schema manager for AMS Cloud.
 
 import os
 import re
+import threading
 import psycopg2
+from psycopg2 import pool as pg_pool
 import logging
 from datetime import datetime
 
@@ -101,8 +103,10 @@ class PGCursorWrapper:
 
 
 class PGConnectionWrapper:
-    def __init__(self, conn):
+    def __init__(self, conn, pool_ref=None):
         self._conn = conn
+        self._pool = pool_ref
+        self._released = False
 
     def cursor(self):
         return PGCursorWrapper(self._conn.cursor())
@@ -114,28 +118,90 @@ class PGConnectionWrapper:
         return self._conn.rollback()
 
     def close(self):
-        return self._conn.close()
+        if self._released:
+            return
+        self._released = True
+        if self._pool is not None:
+            try:
+                is_closed = bool(getattr(self._conn, 'closed', 1))
+                if not is_closed:
+                    try:
+                        self._conn.rollback()
+                    except Exception:
+                        is_closed = True
+                self._pool.putconn(self._conn, close=is_closed)
+                return
+            except Exception as e:
+                logger.warning(f"Error returning connection to pool: {e}")
+        try:
+            self._conn.close()
+        except Exception:
+            pass
 
     def __getattr__(self, name):
         return getattr(self._conn, name)
 
 
+_pool_lock = threading.Lock()
+_connection_pool = None
+_connection_pool_dsn = None
+
+
+def _get_or_create_pool(db_url):
+    global _connection_pool, _connection_pool_dsn
+    with _pool_lock:
+        if _connection_pool is not None and _connection_pool_dsn == db_url and not _connection_pool.closed:
+            return _connection_pool
+        if _connection_pool is not None:
+            try:
+                _connection_pool.closeall()
+            except Exception:
+                pass
+        _connection_pool = pg_pool.ThreadedConnectionPool(
+            minconn=1,
+            maxconn=8,
+            dsn=db_url,
+            connect_timeout=10
+        )
+        _connection_pool_dsn = db_url
+        return _connection_pool
+
+
 def get_db_connection():
     """
-    Returns a connection to the PostgreSQL database with hybrid row factory.
-    Auto-corrects Render's 'postgres://' connection URI scheme to 'postgresql://'.
+    Returns a pooled connection to PostgreSQL with hybrid row factory.
+    Auto-corrects Render's 'postgres://' URI scheme and heals stale pooled sockets.
     """
     db_url = os.environ.get('DATABASE_URL') or DATABASE_URL
     if db_url and db_url.startswith('postgres://'):
         db_url = db_url.replace('postgres://', 'postgresql://', 1)
 
     try:
-        conn = psycopg2.connect(db_url)
-        return PGConnectionWrapper(conn)
+        pool = _get_or_create_pool(db_url)
+        conn = pool.getconn()
+        # Validate connection health in case DB recycled an idle socket
+        try:
+            if getattr(conn, 'closed', 1):
+                raise psycopg2.InterfaceError("Pooled connection closed")
+            with conn.cursor() as ping_cur:
+                ping_cur.execute("SELECT 1")
+            conn.rollback()
+        except Exception:
+            try:
+                pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            conn = pool.getconn()
+        return PGConnectionWrapper(conn, pool_ref=pool)
     except Exception as e:
         safe_host = db_url.split('@')[-1] if db_url and '@' in db_url else 'local'
-        logger.error(f"Error connecting to PostgreSQL database at {safe_host}: {e}")
-        return None
+        logger.warning(f"Pool checkout failed for {safe_host}, trying direct connect: {e}")
+        try:
+            conn = psycopg2.connect(db_url, connect_timeout=10)
+            return PGConnectionWrapper(conn, pool_ref=None)
+        except Exception as e2:
+            logger.error(f"Error connecting to PostgreSQL database at {safe_host}: {e2}")
+            return None
 
 
 def init_db_schema():
@@ -194,6 +260,7 @@ def init_db_schema():
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent Accepted" INTEGER DEFAULT 0;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent At" TIMESTAMP DEFAULT NULL;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Policy Version" VARCHAR(30) DEFAULT '';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Attendance Mode" VARCHAR(30) DEFAULT 'daily_shift';
             CREATE INDEX IF NOT EXISTS idx_comp_parent ON Companies("Parent Company ID");
         """)
         cursor.execute("""
@@ -369,6 +436,59 @@ def init_db_schema():
             );
         """)
 
+        # 9. College Classroom Mode Tables (Subjects, LectureSessions, LectureAttendance)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS Subjects (
+                id SERIAL PRIMARY KEY,
+                company_id VARCHAR(100) NOT NULL REFERENCES Companies("Company ID") ON DELETE CASCADE,
+                name VARCHAR(150) NOT NULL,
+                code VARCHAR(50) DEFAULT '',
+                faculty_name VARCHAR(150) DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(company_id, name)
+            );
+            CREATE INDEX IF NOT EXISTS idx_subjects_comp ON Subjects(company_id);
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS LectureSessions (
+                id SERIAL PRIMARY KEY,
+                company_id VARCHAR(100) NOT NULL REFERENCES Companies("Company ID") ON DELETE CASCADE,
+                subject_id INTEGER NOT NULL REFERENCES Subjects(id) ON DELETE CASCADE,
+                subject_name VARCHAR(150) NOT NULL,
+                date VARCHAR(20) NOT NULL,
+                started_at VARCHAR(20) NOT NULL,
+                ended_at VARCHAR(20) DEFAULT '',
+                is_active INTEGER DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_lecture_sess_comp_date ON LectureSessions(company_id, date, is_active);
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS LectureAttendance (
+                id SERIAL PRIMARY KEY,
+                session_id INTEGER NOT NULL REFERENCES LectureSessions(id) ON DELETE CASCADE,
+                company_id VARCHAR(100) NOT NULL,
+                subject_id INTEGER NOT NULL,
+                subject_name VARCHAR(150) NOT NULL,
+                user_name VARCHAR(150) NOT NULL,
+                date VARCHAR(20) NOT NULL,
+                marked_at VARCHAR(20) NOT NULL,
+                status VARCHAR(30) DEFAULT 'Present',
+                punch_latitude NUMERIC(10, 7) DEFAULT NULL,
+                punch_longitude NUMERIC(10, 7) DEFAULT NULL,
+                punch_distance_meters INTEGER DEFAULT NULL,
+                punch_ip VARCHAR(100) DEFAULT '',
+                location_status VARCHAR(50) DEFAULT 'Verified',
+                snapshot_base64 TEXT DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(session_id, user_name)
+            );
+            CREATE INDEX IF NOT EXISTS idx_lec_att_comp_date ON LectureAttendance(company_id, date);
+            CREATE INDEX IF NOT EXISTS idx_lec_att_comp_user ON LectureAttendance(company_id, user_name);
+        """)
+
         conn.commit()
         logger.info("PostgreSQL schema initialized successfully.")
 
@@ -433,6 +553,7 @@ def delete_user_from_company(company_id, username):
             cursor = conn.cursor()
             cursor.execute('DELETE FROM Users WHERE "Company ID" = %s AND "User Name" = %s', (company_id, username))
             cursor.execute('DELETE FROM AttendanceRecords WHERE company_id = %s AND user_name = %s', (company_id, username))
+            cursor.execute('DELETE FROM LectureAttendance WHERE company_id = %s AND user_name = %s', (company_id, username))
             cursor.execute('DELETE FROM Leaves WHERE "Company ID" = %s AND "User Name" = %s', (company_id, username))
             cursor.execute('DELETE FROM SalaryStructures WHERE company_id = %s AND user_name = %s', (company_id, username))
             cursor.execute('DELETE FROM FaceEmbeddings WHERE company_id = %s AND user_name = %s', (company_id, username))
@@ -444,6 +565,27 @@ def delete_user_from_company(company_id, username):
         finally:
             conn.close()
     return False
+
+
+def normalize_attendance_mode(raw_mode):
+    """Normalize attendance mode to 'classroom' or 'daily_shift'."""
+    mode = (raw_mode or '').strip().lower()
+    if mode == 'classroom':
+        return 'classroom'
+    return 'daily_shift'
+
+
+def resolve_attendance_mode(cursor, raw_mode, parent_company_id=None):
+    """Resolve effective attendance_mode, falling back to parent college if needed."""
+    mode = normalize_attendance_mode(raw_mode)
+    if mode == 'classroom':
+        return 'classroom'
+    if parent_company_id and cursor:
+        cursor.execute('SELECT "Attendance Mode" FROM Companies WHERE "Company ID" = %s', (parent_company_id,))
+        p_row = cursor.fetchone()
+        if p_row and normalize_attendance_mode(p_row.get('Attendance Mode')) == 'classroom':
+            return 'classroom'
+    return 'daily_shift'
 
 
 def read_attendance_from_db(company_id):
@@ -576,6 +718,27 @@ def upsert_salary_structure(company_id, user_name, base_salary, hra=5000.0, allo
         finally:
             conn.close()
     return False
+
+
+def normalize_attendance_mode(raw_mode):
+    """Normalize attendance mode to 'classroom' or 'daily_shift'."""
+    mode = (raw_mode or '').strip().lower()
+    if mode == 'classroom':
+        return 'classroom'
+    return 'daily_shift'
+
+
+def resolve_attendance_mode(cursor, raw_mode, parent_company_id=None):
+    """Resolve effective attendance_mode, falling back to parent college if needed."""
+    mode = normalize_attendance_mode(raw_mode)
+    if mode == 'classroom':
+        return 'classroom'
+    if parent_company_id and cursor:
+        cursor.execute('SELECT "Attendance Mode" FROM Companies WHERE "Company ID" = %s', (parent_company_id,))
+        p_row = cursor.fetchone()
+        if p_row and normalize_attendance_mode(p_row.get('Attendance Mode')) == 'classroom':
+            return 'classroom'
+    return 'daily_shift'
 
 
 def get_all_salary_structures(company_id):

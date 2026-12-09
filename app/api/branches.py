@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, date
 from flask import request, jsonify
 from werkzeug.security import generate_password_hash
-from app.utils.db_utils import get_db_connection
+from app.utils.db_utils import get_db_connection, normalize_attendance_mode, resolve_attendance_mode
 from app.utils.attendance_utils import get_ist_now
 from app.utils.email_utils import verify_otp_verified_token
 from .auth import token_required, generate_token, _check_email_available, _is_consent_accepted, EMAIL_REGEX, PRIVACY_POLICY_VERSION
@@ -44,7 +44,7 @@ def list_branches(current_user):
                 "Check In Time", "Check Out Time", "Required Hours",
                 "Latitude", "Longitude", "Geofence Radius", "Geofence Enabled",
                 "Office IP", "IP Verification Enabled", "Parent Company ID",
-                "Role", "Account Type", "Organization Type", "Is First Login",
+                "Role", "Account Type", "Organization Type", "Attendance Mode", "Is First Login",
                 created_at
             FROM Companies
             WHERE "Company ID" = ? OR "Parent Company ID" = ?
@@ -69,12 +69,20 @@ def list_branches(current_user):
             user_cnt_row = cursor.fetchone()
             total_users = user_cnt_row['count'] if user_cnt_row else 0
 
-            # Today's present count from AttendanceRecords
-            cursor.execute("""
-                SELECT COUNT(*) as count 
-                FROM AttendanceRecords 
-                WHERE company_id = ? AND (date = ? OR date = ?) AND (status = 'Present' OR day_status = 'Present' OR (in_time IS NOT NULL AND in_time != ''))
-            """, (b_id, today_dmy, today_ymd))
+            # Today's present count (Classroom mode checks LectureAttendance; Daily Shift checks AttendanceRecords)
+            b_att_mode = resolve_attendance_mode(cursor, r.get('Attendance Mode'), r.get('Parent Company ID'))
+            if b_att_mode == 'classroom':
+                cursor.execute("""
+                    SELECT COUNT(DISTINCT user_name) as count
+                    FROM LectureAttendance
+                    WHERE company_id = ? AND date = ?
+                """, (b_id, today_dmy))
+            else:
+                cursor.execute("""
+                    SELECT COUNT(*) as count 
+                    FROM AttendanceRecords 
+                    WHERE company_id = ? AND (date = ? OR date = ?) AND (status = 'Present' OR day_status = 'Present' OR (in_time IS NOT NULL AND in_time != ''))
+                """, (b_id, today_dmy, today_ymd))
             att_cnt_row = cursor.fetchone()
             today_present = att_cnt_row['count'] if att_cnt_row else 0
 
@@ -104,6 +112,7 @@ def list_branches(current_user):
                 'ip_verification_enabled': bool(r['IP Verification Enabled']),
                 'role': r['Role'] or ('master_admin' if is_hq else 'branch_admin'),
                 'account_type': r['Account Type'] or 'single',
+                'attendance_mode': b_att_mode,
                 'total_headcount': total_users,
                 'today_punches': today_present,
                 'total_enrolled': total_users,
@@ -180,8 +189,8 @@ def create_branch(current_user):
         if cursor.fetchone():
             return jsonify({'error': f'Username "{username}" is already taken. Please choose another username.'}), 409
 
-        # Fetch Master Company Name, Base Slug, and Organization Type
-        cursor.execute('SELECT "Company Name", "Slug", "Organization Type" FROM Companies WHERE "Company ID" = ?', (master_company_id,))
+        # Fetch Master Company Name, Base Slug, Organization Type, and Attendance Mode
+        cursor.execute('SELECT "Company Name", "Slug", "Organization Type", "Attendance Mode" FROM Companies WHERE "Company ID" = ?', (master_company_id,))
         master_row = cursor.fetchone()
         if not master_row:
             return jsonify({'error': 'Master organization not found.'}), 404
@@ -189,6 +198,9 @@ def create_branch(current_user):
         master_name = master_row['Company Name']
         master_slug = master_row['Slug'] or 'org'
         master_org_type = (master_row.get('Organization Type') or 'corporate').strip().lower()
+        master_att_mode = normalize_attendance_mode(master_row.get('Attendance Mode'))
+        requested_att_mode = data.get('attendance_mode')
+        branch_att_mode = normalize_attendance_mode(requested_att_mode) if requested_att_mode else master_att_mode
 
         # Generate unique Branch Company ID
         clean_branch_tag = re.sub(r'[^a-zA-Z0-9]+', '_', branch_name).strip('_')[:20]
@@ -227,9 +239,9 @@ def create_branch(current_user):
                 "Slug", "Kiosk PIN", "Latitude", "Longitude",
                 "Geofence Radius", "Geofence Enabled", "Office IP",
                 "IP Verification Enabled", "Parent Company ID",
-                "Account Type", "Organization Type", "Role", "Is First Login"
+                "Account Type", "Organization Type", "Attendance Mode", "Role", "Is First Login"
             )
-            VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             branch_company_id, master_name, branch_name, username, password_hash,
             '2',
@@ -237,7 +249,7 @@ def create_branch(current_user):
             slug, kiosk_pin, None, None,
             100, 0, '',
             0, master_company_id,
-            'single', master_org_type, 'branch_admin', 1
+            'single', master_org_type, branch_att_mode, 'branch_admin', 1
         ))
 
         # Dynamically create attendance table for branch
@@ -289,6 +301,7 @@ def create_branch(current_user):
                 'slug': slug,
                 'kiosk_pin': kiosk_pin,
                 'kiosk_url': kiosk_url,
+                'attendance_mode': branch_att_mode,
                 'share_text': share_card_text
             }
         }), 201

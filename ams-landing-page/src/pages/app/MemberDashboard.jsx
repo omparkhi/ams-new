@@ -147,11 +147,11 @@ export default function MemberDashboard() {
 
       if (res?.name && res.name !== 'Unknown') {
         const isCheckout = res.status === 'checkout_success';
-        const isInfo = res.status === 'checkout_blocked' || res.status === 'already_completed';
+        const isInfo = res.status === 'checkout_blocked' || res.status === 'already_completed' || res.status === 'already_marked_lecture';
         setAttendancePopup({
           name: res.name,
           type: isCheckout ? 'checkout' : isInfo ? 'info' : 'checkin',
-          time: formatTimeIST(res.checkout_time || res.checkin_time || liveTime),
+          time: formatTimeIST(res.marked_at || res.checkout_time || res.checkin_time || liveTime),
           message: res.message || 'Attendance recorded successfully!'
         });
         setScanMsg(res.message || 'Attendance recorded!');
@@ -183,12 +183,18 @@ export default function MemberDashboard() {
   const memberEmail = dashData?.member?.email || user?.email || '';
   const orgInfo = dashData?.organization || {};
   const isCollege = (orgInfo?.organization_type || user?.organization_type || 'corporate').toLowerCase() === 'college';
+  const isClassroomMode = isCollege && ((orgInfo?.attendance_mode || user?.attendance_mode || 'daily_shift').toLowerCase() === 'classroom');
+  const classroomData = dashData?.classroom || null;
+  const activeLecture = classroomData?.active_lecture || null;
   const todayInfo = dashData?.today || {};
   const monthly = dashData?.monthly_summary || {};
   const records = dashData?.records || [];
-  const attendancePct = monthly.working_days > 0
-    ? Math.min(100, Math.round(((monthly.effective_days ?? 0) / monthly.working_days) * 100))
-    : 0;
+  const lectureRecords = classroomData?.records || [];
+  const attendancePct = isClassroomMode
+    ? (classroomData?.overall_pct ?? 0)
+    : (monthly.working_days > 0
+      ? Math.min(100, Math.round(((monthly.effective_days ?? 0) / monthly.working_days) * 100))
+      : 0);
 
   useEffect(() => {
     if (isCollege && activeTab === 'payslips') {
@@ -273,9 +279,9 @@ export default function MemberDashboard() {
               </svg>
             </button>
             <h1 className="topbar-title">
-              {activeTab === 'overview' && (isCollege ? 'Student Overview' : 'My Overview')}
-              {activeTab === 'mark-attendance' && (isCollege ? 'Mark Class Attendance' : 'Mark Biometric Attendance')}
-              {activeTab === 'attendance' && 'My Attendance History'}
+              {activeTab === 'overview' && (isClassroomMode ? 'Classroom Overview' : isCollege ? 'Student Overview' : 'My Overview')}
+              {activeTab === 'mark-attendance' && (isClassroomMode ? 'Mark Lecture Attendance' : isCollege ? 'Mark Class Attendance' : 'Mark Biometric Attendance')}
+              {activeTab === 'attendance' && (isClassroomMode ? 'Subject Attendance History' : 'My Attendance History')}
               {activeTab === 'payslips' && !isCollege && 'My Approved Payslips'}
             </h1>
           </div>
@@ -305,7 +311,12 @@ export default function MemberDashboard() {
                       <h2>Welcome, {memberName}</h2>
                       <p>
                         {orgInfo.company_name || user?.company_name}
-                        {orgInfo.branch_name ? ` • ${orgInfo.branch_name}` : ''} • {isCollege ? 'Class' : 'Shift'}: {orgInfo.check_in_time || '09:00 AM'} – {orgInfo.check_out_time || '06:00 PM'}
+                        {orgInfo.branch_name ? ` • ${orgInfo.branch_name}` : ''} •{' '}
+                        {isClassroomMode
+                          ? (activeLecture
+                            ? `Live Lecture: ${activeLecture.subject_name} (Started ${activeLecture.started_at_formatted})`
+                            : 'Subject-Wise Lecture Attendance')
+                          : `${isCollege ? 'Class' : 'Shift'}: ${orgInfo.check_in_time || '09:00 AM'} – ${orgInfo.check_out_time || '06:00 PM'}`}
                       </p>
                     </div>
                     <button
@@ -314,121 +325,272 @@ export default function MemberDashboard() {
                       onClick={() => setActiveTab('mark-attendance')}
                     >
                       <ScanViewfinderIcon size={18} />
-                      <span>{todayInfo.allow_checkout ? 'Face Check-Out Now' : 'Mark Attendance'}</span>
+                      <span>
+                        {isClassroomMode
+                          ? (activeLecture
+                            ? (classroomData?.already_marked_active ? `Marked (${activeLecture.subject_name})` : `Mark ${activeLecture.subject_name} Present`)
+                            : 'Mark Lecture Attendance')
+                          : (todayInfo.allow_checkout ? 'Face Check-Out Now' : 'Mark Attendance')}
+                      </span>
                     </button>
                   </div>
 
                   {/* Personal KPI Grid */}
-                  <div className="payroll-kpi-grid">
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">Today's Status</span>
-                        <span className="payroll-kpi-val" style={{ fontSize: '1.25rem' }}>
-                          {todayInfo.checkin ? (todayInfo.checkout ? 'Completed' : 'Checked In') : 'Not Checked In'}
-                        </span>
-                        <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                          {todayInfo.checkin
-                            ? `In: ${todayInfo.checkin}${todayInfo.checkout ? ` • Out: ${todayInfo.checkout}` : ''}`
-                            : (isCollege ? 'Class check-in pending today' : 'Punch pending for today')}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">Today's Hours</span>
-                        <span className="payroll-kpi-val">{todayInfo.hours || '0'} hrs</span>
-                        <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                          {isCollege
-                            ? `Class: ${orgInfo.check_in_time || '09:00 AM'} – ${orgInfo.check_out_time || '05:00 PM'}`
-                            : `Target: ${orgInfo.required_hours || '8.0'} hrs/day`}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="payroll-kpi-card">
-                      <div className="payroll-kpi-info">
-                        <span className="payroll-kpi-label">{MONTHS[selectedMonth - 1]} Attendance</span>
-                        <span className="payroll-kpi-val">
-                          {monthly.effective_days ?? 0} / {monthly.working_days ?? 0}
-                        </span>
-                        <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                          {monthly.present_days ?? 0} Full • {monthly.half_days ?? 0} Half • {monthly.absent_days ?? 0} Absent
-                        </span>
-                      </div>
-                    </div>
-
-                    {isCollege ? (
+                  {isClassroomMode ? (
+                    <div className="payroll-kpi-grid">
                       <div className="payroll-kpi-card">
                         <div className="payroll-kpi-info">
-                          <span className="payroll-kpi-label">Attendance Rate</span>
-                          <span className="payroll-kpi-val">{attendancePct}%</span>
-                          <span style={{ fontSize: '0.78rem', color: attendancePct >= 75 ? '#16A34A' : '#64748B' }}>
-                            {attendancePct >= 75 ? 'Meets 75% college criteria' : 'Min. 75% criteria required'}
+                          <span className="payroll-kpi-label">Active Lecture</span>
+                          <span className="payroll-kpi-val" style={{ fontSize: '1.15rem' }}>
+                            {activeLecture ? activeLecture.subject_name : 'No Live Lecture'}
+                          </span>
+                          <span style={{ fontSize: '0.78rem', color: classroomData?.already_marked_active ? '#16A34A' : '#64748B' }}>
+                            {activeLecture
+                              ? (classroomData?.already_marked_active
+                                ? `Marked Present at ${activeLecture.marked_at || 'today'}`
+                                : `Started at ${activeLecture.started_at_formatted} • Scan open`)
+                              : 'Waiting for faculty to start next lecture'}
                           </span>
                         </div>
                       </div>
-                    ) : (
+
                       <div className="payroll-kpi-card">
                         <div className="payroll-kpi-info">
-                          <span className="payroll-kpi-label">Approved Payslips</span>
-                          <span className="payroll-kpi-val">{payslips.length}</span>
+                          <span className="payroll-kpi-label">Lectures Attended</span>
+                          <span className="payroll-kpi-val">
+                            {classroomData?.total_attended ?? 0} / {classroomData?.total_conducted ?? 0}
+                          </span>
                           <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                            {payslips.length > 0 ? `Latest: ${MONTHS[(payslips[0].month || 1) - 1]} ${payslips[0].year}` : 'Awaiting payroll run'}
+                            Subject-wise verified scans
                           </span>
                         </div>
                       </div>
-                    )}
-                  </div>
 
-                  {/* Recent Logs */}
-                  <div className="modern-card">
-                    <div className="card-header-flex">
-                      <div>
-                        <h3 className="card-title">Recent Activity</h3>
-                        <p className="card-subtitle">Your latest verified attendance entries</p>
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Subjects Tracked</span>
+                          <span className="payroll-kpi-val">{classroomData?.subjects?.length ?? 0}</span>
+                          <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                            Department syllabus subjects
+                          </span>
+                        </div>
                       </div>
-                      <span className="link-see-all" onClick={() => setActiveTab('attendance')}>View All →</span>
-                    </div>
 
-                    <div className="table-responsive">
-                      <table className="roster-table">
-                        <thead>
-                          <tr>
-                            <th>Date</th>
-                            <th>Check In</th>
-                            <th>Check Out</th>
-                            <th>Hours</th>
-                            <th>Status</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {records.slice(0, 5).map((r, i) => (
-                            <tr key={`${r.date}_${i}`}>
-                              <td><strong>{r.date}</strong></td>
-                              <td>{r.checkin || '—'}</td>
-                              <td>{r.checkout || '—'}</td>
-                              <td>{r.hours || '0'} hrs</td>
-                              <td>
-                                <span className={`status-chip ${r.checkin ? (r.day_status === 'Half Day' ? 'late' : 'present') : 'absent'}`}>
-                                  {r.day_status || r.status}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                          {records.length === 0 && (
-                            <tr>
-                              <td colSpan="5" style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
-                                {isCollege
-                                  ? 'No class attendance records yet. Click "Mark Attendance" to check in!'
-                                  : 'No attendance punches recorded yet. Click "Mark Attendance" to check in!'}
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Overall Attendance</span>
+                          <span className="payroll-kpi-val">{attendancePct}%</span>
+                          <span style={{ fontSize: '0.78rem', color: classroomData?.below_75 ? '#DC2626' : (attendancePct >= 75 ? '#16A34A' : '#64748B') }}>
+                            {classroomData?.total_conducted > 0
+                              ? (classroomData?.below_75 ? 'Below 75% criteria warning' : 'Meets 75% college criteria')
+                              : 'Min. 75% criteria required'}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="payroll-kpi-grid">
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Today's Status</span>
+                          <span className="payroll-kpi-val" style={{ fontSize: '1.25rem' }}>
+                            {todayInfo.checkin ? (todayInfo.checkout ? 'Completed' : 'Checked In') : 'Not Checked In'}
+                          </span>
+                          <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                            {todayInfo.checkin
+                              ? `In: ${todayInfo.checkin}${todayInfo.checkout ? ` • Out: ${todayInfo.checkout}` : ''}`
+                              : (isCollege ? 'Class check-in pending today' : 'Punch pending for today')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Today's Hours</span>
+                          <span className="payroll-kpi-val">{todayInfo.hours || '0'} hrs</span>
+                          <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                            {isCollege
+                              ? `Class: ${orgInfo.check_in_time || '09:00 AM'} – ${orgInfo.check_out_time || '05:00 PM'}`
+                              : `Target: ${orgInfo.required_hours || '8.0'} hrs/day`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">{MONTHS[selectedMonth - 1]} Attendance</span>
+                          <span className="payroll-kpi-val">
+                            {monthly.effective_days ?? 0} / {monthly.working_days ?? 0}
+                          </span>
+                          <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                            {monthly.present_days ?? 0} Full • {monthly.half_days ?? 0} Half • {monthly.absent_days ?? 0} Absent
+                          </span>
+                        </div>
+                      </div>
+
+                      {isCollege ? (
+                        <div className="payroll-kpi-card">
+                          <div className="payroll-kpi-info">
+                            <span className="payroll-kpi-label">Attendance Rate</span>
+                            <span className="payroll-kpi-val">{attendancePct}%</span>
+                            <span style={{ fontSize: '0.78rem', color: attendancePct >= 75 ? '#16A34A' : '#64748B' }}>
+                              {attendancePct >= 75 ? 'Meets 75% college criteria' : 'Min. 75% criteria required'}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="payroll-kpi-card">
+                          <div className="payroll-kpi-info">
+                            <span className="payroll-kpi-label">Approved Payslips</span>
+                            <span className="payroll-kpi-val">{payslips.length}</span>
+                            <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                              {payslips.length > 0 ? `Latest: ${MONTHS[(payslips[0].month || 1) - 1]} ${payslips[0].year}` : 'Awaiting payroll run'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isClassroomMode ? (
+                    <>
+                      {/* Subject-Wise Breakdown */}
+                      <div className="modern-card">
+                        <div className="card-header-flex">
+                          <div>
+                            <h3 className="card-title">Subject-Wise Attendance Breakdown</h3>
+                            <p className="card-subtitle">Track per-subject lectures attended vs 75% college eligibility</p>
+                          </div>
+                        </div>
+                        <div className="table-responsive">
+                          <table className="roster-table">
+                            <thead>
+                              <tr>
+                                <th>Subject</th>
+                                <th>Code</th>
+                                <th>Attended / Conducted</th>
+                                <th>Percentage</th>
+                                <th>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(classroomData?.subjects || []).map((sb) => (
+                                <tr key={sb.subject_name}>
+                                  <td><strong>{sb.subject_name}</strong></td>
+                                  <td>{sb.code || '—'}</td>
+                                  <td>{sb.attended} / {sb.total}</td>
+                                  <td><strong>{sb.percentage}%</strong></td>
+                                  <td>
+                                    <span className={`status-chip ${sb.total === 0 ? 'present' : (sb.percentage >= 75 ? 'present' : 'absent')}`}>
+                                      {sb.total === 0 ? 'No Lectures Yet' : (sb.percentage >= 75 ? 'Eligible' : 'Below 75%')}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                              {(classroomData?.subjects || []).length === 0 && (
+                                <tr>
+                                  <td colSpan="5" style={{ textAlign: 'center', padding: '24px 0', color: '#94A3B8' }}>
+                                    No subjects configured yet for your department.
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Recent Lecture Scans */}
+                      <div className="modern-card">
+                        <div className="card-header-flex">
+                          <div>
+                            <h3 className="card-title">Recent Lecture Punches</h3>
+                            <p className="card-subtitle">Your latest subject-wise verified entries</p>
+                          </div>
+                          <span className="link-see-all" onClick={() => setActiveTab('attendance')}>View All →</span>
+                        </div>
+                        <div className="table-responsive">
+                          <table className="roster-table">
+                            <thead>
+                              <tr>
+                                <th>Date</th>
+                                <th>Subject</th>
+                                <th>Marked At</th>
+                                <th>Verification</th>
+                                <th>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {lectureRecords.slice(0, 6).map((lr) => (
+                                <tr key={lr.id}>
+                                  <td><strong>{lr.date}</strong></td>
+                                  <td><strong>{lr.subject_name}</strong></td>
+                                  <td>{lr.marked_at}</td>
+                                  <td><span className="dept-pill">{lr.location_status || 'Verified'}</span></td>
+                                  <td><span className="status-chip present">{lr.status || 'Present'}</span></td>
+                                </tr>
+                              ))}
+                              {lectureRecords.length === 0 && (
+                                <tr>
+                                  <td colSpan="5" style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
+                                    No lecture punches recorded yet. Click "Mark Attendance" during a live lecture!
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    /* Recent Logs (Daily Shift / Internship) */
+                    <div className="modern-card">
+                      <div className="card-header-flex">
+                        <div>
+                          <h3 className="card-title">Recent Activity</h3>
+                          <p className="card-subtitle">Your latest verified attendance entries</p>
+                        </div>
+                        <span className="link-see-all" onClick={() => setActiveTab('attendance')}>View All →</span>
+                      </div>
+
+                      <div className="table-responsive">
+                        <table className="roster-table">
+                          <thead>
+                            <tr>
+                              <th>Date</th>
+                              <th>Check In</th>
+                              <th>Check Out</th>
+                              <th>Hours</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {records.slice(0, 5).map((r, i) => (
+                              <tr key={`${r.date}_${i}`}>
+                                <td><strong>{r.date}</strong></td>
+                                <td>{r.checkin || '—'}</td>
+                                <td>{r.checkout || '—'}</td>
+                                <td>{r.hours || '0'} hrs</td>
+                                <td>
+                                  <span className={`status-chip ${r.checkin ? (r.day_status === 'Half Day' ? 'late' : 'present') : 'absent'}`}>
+                                    {r.day_status || r.status}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                            {records.length === 0 && (
+                              <tr>
+                                <td colSpan="5" style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
+                                  {isCollege
+                                    ? 'No class attendance records yet. Click "Mark Attendance" to check in!'
+                                    : 'No attendance punches recorded yet. Click "Mark Attendance" to check in!'}
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -438,13 +600,39 @@ export default function MemberDashboard() {
               {activeTab === 'mark-attendance' && (
                 <div className="modern-card kiosk-card-modern">
                   <h3 className="card-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>
-                    {isCollege ? 'Student Face Check-In / Check-Out' : 'Personal Face Check-In / Check-Out'}
+                    {isClassroomMode
+                      ? 'Subject Lecture Face Attendance'
+                      : (isCollege ? 'Student Face Check-In / Check-Out' : 'Personal Face Check-In / Check-Out')}
                   </h3>
                   <p className="card-subtitle" style={{ maxWidth: '460px', margin: '0 auto 12px auto', fontSize: '0.84rem' }}>
-                    {isCollege
-                      ? 'Look directly into your camera. Classroom geofencing and campus Wi-Fi rules are verified automatically.'
-                      : 'Look directly into your camera. Organization geofencing and Wi-Fi policies are verified automatically.'}
+                    {isClassroomMode
+                      ? 'Look directly into your camera during an active subject lecture. Classroom geofencing is verified automatically.'
+                      : (isCollege
+                        ? 'Look directly into your camera. Classroom geofencing and campus Wi-Fi rules are verified automatically.'
+                        : 'Look directly into your camera. Organization geofencing and Wi-Fi policies are verified automatically.')}
                   </p>
+
+                  {isClassroomMode && (
+                    <div
+                      style={{
+                        maxWidth: '480px',
+                        margin: '0 auto 14px auto',
+                        padding: '10px 14px',
+                        borderRadius: '12px',
+                        fontSize: '0.85rem',
+                        fontWeight: 600,
+                        background: activeLecture ? (classroomData?.already_marked_active ? '#DCFCE7' : '#EEF2FF') : '#FEF2F2',
+                        color: activeLecture ? (classroomData?.already_marked_active ? '#166534' : '#4338CA') : '#991B1B',
+                        border: `1px solid ${activeLecture ? (classroomData?.already_marked_active ? '#BBF7D0' : '#C7D2FE') : '#FECACA'}`
+                      }}
+                    >
+                      {activeLecture
+                        ? (classroomData?.already_marked_active
+                          ? `Already Marked Present for ${activeLecture.subject_name} (${activeLecture.marked_at || ''})`
+                          : `Live Lecture Active: ${activeLecture.subject_name} • Started at ${activeLecture.started_at_formatted}`)
+                        : 'No active lecture right now. Ask your faculty to start a subject lecture.'}
+                    </div>
+                  )}
 
                   <div className="video-view-wrap">
                     <video ref={videoRef} width="640" height="480" autoPlay playsInline muted />
@@ -455,12 +643,18 @@ export default function MemberDashboard() {
                   <button
                     type="button"
                     className="btn-solid-primary"
-                    disabled={isProcessing || !streamActive}
+                    disabled={isProcessing || !streamActive || (isClassroomMode && (!activeLecture || classroomData?.already_marked_active))}
                     onClick={handleMarkAttendance}
                     style={{ margin: '12px auto 0', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                   >
                     <ScanViewfinderIcon size={17} />
-                    <span>{isProcessing ? 'Verifying Biometrics...' : 'Capture Face & Mark Attendance'}</span>
+                    <span>
+                      {isProcessing
+                        ? 'Verifying Biometrics...'
+                        : isClassroomMode && activeLecture
+                          ? (classroomData?.already_marked_active ? `Present in ${activeLecture.subject_name}` : `Mark Present (${activeLecture.subject_name})`)
+                          : 'Capture Face & Mark Attendance'}
+                    </span>
                   </button>
 
                   <p style={{ marginTop: '10px', fontSize: '0.84rem', color: '#64748B' }}>{scanMsg}</p>
@@ -479,34 +673,44 @@ export default function MemberDashboard() {
                 <div className="modern-card">
                   <div className="card-header-flex" style={{ flexWrap: 'wrap', gap: '12px' }}>
                     <div>
-                      <h3 className="card-title">My Attendance Log ({MONTHS[selectedMonth - 1]} {selectedYear})</h3>
+                      <h3 className="card-title">
+                        {isClassroomMode ? 'My Subject-Wise Lecture Log' : `My Attendance Log (${MONTHS[selectedMonth - 1]} ${selectedYear})`}
+                      </h3>
                       <p className="card-subtitle">
-                        Present: <strong>{monthly.present_days ?? 0}</strong> • Half Day: <strong>{monthly.half_days ?? 0}</strong> • Absent: <strong>{monthly.absent_days ?? 0}</strong>
+                        {isClassroomMode ? (
+                          <>Attended: <strong>{classroomData?.total_attended ?? 0}</strong> / <strong>{classroomData?.total_conducted ?? 0}</strong> lectures • Overall: <strong>{attendancePct}%</strong></>
+                        ) : (
+                          <>Present: <strong>{monthly.present_days ?? 0}</strong> • Half Day: <strong>{monthly.half_days ?? 0}</strong> • Absent: <strong>{monthly.absent_days ?? 0}</strong></>
+                        )}
                       </p>
                     </div>
 
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-                      <select
-                        value={selectedMonth}
-                        onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                        className="btn-outline"
-                        style={{ padding: '8px 12px' }}
-                      >
-                        {MONTHS.map((mName, idx) => (
-                          <option key={mName} value={idx + 1}>{mName}</option>
-                        ))}
-                      </select>
+                      {!isClassroomMode && (
+                        <>
+                          <select
+                            value={selectedMonth}
+                            onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                            className="btn-outline"
+                            style={{ padding: '8px 12px' }}
+                          >
+                            {MONTHS.map((mName, idx) => (
+                              <option key={mName} value={idx + 1}>{mName}</option>
+                            ))}
+                          </select>
 
-                      <select
-                        value={selectedYear}
-                        onChange={(e) => setSelectedYear(Number(e.target.value))}
-                        className="btn-outline"
-                        style={{ padding: '8px 12px' }}
-                      >
-                        {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((yr) => (
-                          <option key={yr} value={yr}>{yr}</option>
-                        ))}
-                      </select>
+                          <select
+                            value={selectedYear}
+                            onChange={(e) => setSelectedYear(Number(e.target.value))}
+                            className="btn-outline"
+                            style={{ padding: '8px 12px' }}
+                          >
+                            {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((yr) => (
+                              <option key={yr} value={yr}>{yr}</option>
+                            ))}
+                          </select>
+                        </>
+                      )}
 
                       <button
                         type="button"
@@ -525,43 +729,75 @@ export default function MemberDashboard() {
                   </div>
 
                   <div className="table-responsive">
-                    <table className="roster-table">
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Check In</th>
-                          <th>Check Out</th>
-                          <th>{isCollege ? 'Class Hours' : 'Worked Hours'}</th>
-                          <th>Verification</th>
-                          <th>Day Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {records.map((r, i) => (
-                          <tr key={`${r.date}_${i}`}>
-                            <td><strong>{r.date}</strong></td>
-                            <td>{r.checkin || '—'}</td>
-                            <td>{r.checkout || '—'}</td>
-                            <td>{r.hours || '0'} hrs</td>
-                            <td>
-                              <span className="dept-pill">{r.location_status || 'Verified'}</span>
-                            </td>
-                            <td>
-                              <span className={`status-chip ${r.checkin ? (r.day_status === 'Half Day' ? 'late' : 'present') : 'absent'}`}>
-                                {r.day_status || r.status}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
-                        {records.length === 0 && (
+                    {isClassroomMode ? (
+                      <table className="roster-table">
+                        <thead>
                           <tr>
-                            <td colSpan="6" style={{ textAlign: 'center', padding: '32px 0', color: '#94A3B8' }}>
-                              No attendance history available yet.
-                            </td>
+                            <th>Date</th>
+                            <th>Subject</th>
+                            <th>Marked At</th>
+                            <th>Verification</th>
+                            <th>Status</th>
                           </tr>
-                        )}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {lectureRecords.map((lr) => (
+                            <tr key={lr.id}>
+                              <td><strong>{lr.date}</strong></td>
+                              <td><strong>{lr.subject_name}</strong></td>
+                              <td>{lr.marked_at}</td>
+                              <td><span className="dept-pill">{lr.location_status || 'Verified'}</span></td>
+                              <td><span className="status-chip present">{lr.status || 'Present'}</span></td>
+                            </tr>
+                          ))}
+                          {lectureRecords.length === 0 && (
+                            <tr>
+                              <td colSpan="5" style={{ textAlign: 'center', padding: '32px 0', color: '#94A3B8' }}>
+                                No lecture attendance records available yet.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="roster-table">
+                        <thead>
+                          <tr>
+                            <th>Date</th>
+                            <th>Check In</th>
+                            <th>Check Out</th>
+                            <th>{isCollege ? 'Class Hours' : 'Worked Hours'}</th>
+                            <th>Verification</th>
+                            <th>Day Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {records.map((r, i) => (
+                            <tr key={`${r.date}_${i}`}>
+                              <td><strong>{r.date}</strong></td>
+                              <td>{r.checkin || '—'}</td>
+                              <td>{r.checkout || '—'}</td>
+                              <td>{r.hours || '0'} hrs</td>
+                              <td>
+                                <span className="dept-pill">{r.location_status || 'Verified'}</span>
+                              </td>
+                              <td>
+                                <span className={`status-chip ${r.checkin ? (r.day_status === 'Half Day' ? 'late' : 'present') : 'absent'}`}>
+                                  {r.day_status || r.status}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                          {records.length === 0 && (
+                            <tr>
+                              <td colSpan="6" style={{ textAlign: 'center', padding: '32px 0', color: '#94A3B8' }}>
+                                No attendance history available yet.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
                 </div>
               )}

@@ -16,6 +16,8 @@ export function AuthProvider({ children }) {
     email_verified: Boolean(res.email_verified ?? (res.details?.['Email Verified'] === 1)),
     role: res.role || res.details?.Role || 'company_admin',
     account_type: res.account_type || res.details?.['Account Type'] || (res.role === 'master_admin' ? 'multi_branch' : 'single'),
+    organization_type: res.organization_type || res.details?.['Organization Type'] || 'corporate',
+    attendance_mode: res.attendance_mode || res.details?.['Attendance Mode'] || 'daily_shift',
     parent_company_id: res.parent_company_id || res.details?.['Parent Company ID'] || null,
     branch_name: res.branch_name || res.details?.['Branch Name'] || '',
     is_first_login: Boolean(res.is_first_login ?? (res.details?.['Is First Login'] === 1)),

@@ -108,6 +108,9 @@ export default function UnifiedAdminPanel() {
   const isMasterAdmin = (user?.role === 'master_admin' || user?.account_type === 'multi_branch' || user?.details?.Role === 'master_admin' || user?.details?.['Account Type'] === 'multi_branch') &&
     !user?.parent_company_id && !user?.details?.['Parent Company ID'];
   const isCollege = (user?.organization_type || user?.details?.['Organization Type'] || 'corporate').toLowerCase() === 'college';
+  const [classroomModeOverride, setClassroomModeOverride] = useState(null);
+  const attendanceMode = (classroomModeOverride || user?.attendance_mode || user?.details?.['Attendance Mode'] || 'daily_shift').toLowerCase();
+  const isClassroomMode = isCollege && attendanceMode === 'classroom';
 
   const [activeTab, setActiveTab] = useState(() => {
     return isMasterAdmin ? 'branches' : 'overview';
@@ -227,12 +230,29 @@ export default function UnifiedAdminPanel() {
       ]);
       if (todayRes) setTodayData(todayRes);
       if (studentsRes) setStudents(studentsRes.students || []);
+      if (isClassroomMode) {
+        await loadClassroomData(bId === 'all' ? '' : bId);
+      }
     } catch (err) {
       console.error("Error filtering by branch:", err);
     } finally {
       setLoading(false);
     }
   };
+
+  // Classroom Subject-Wise State
+  const [classroomSubjects, setClassroomSubjects] = useState([]);
+  const [activeLecture, setActiveLecture] = useState(null);
+  const [todayLectures, setTodayLectures] = useState([]);
+  const [classroomTodayRecords, setClassroomTodayRecords] = useState([]);
+  const [classroomStats, setClassroomStats] = useState(null);
+  const [classroomSummary, setClassroomSummary] = useState({ subjects: [], subject_cards: [], students: [], total_lectures: 0, defaulter_count: 0, avg_attendance_pct: 0 });
+  const [selectedSubjectId, setSelectedSubjectId] = useState('');
+  const [selectedSubjectCard, setSelectedSubjectCard] = useState('ALL');
+  const [lectureSessionFilter, setLectureSessionFilter] = useState('');
+  const [newSubjectForm, setNewSubjectForm] = useState({ name: '', code: '', faculty_name: '' });
+  const [lectureBusy, setLectureBusy] = useState(false);
+  const [classroomViewFilter, setClassroomViewFilter] = useState('all'); // 'all' | 'eligible' | 'below75'
 
   // Data states
   const [todayData, setTodayData] = useState(null);
@@ -316,6 +336,38 @@ export default function UnifiedAdminPanel() {
   // Download state
   const [downloading, setDownloading] = useState(false);
 
+  // Load Classroom Subject & Lecture Data
+  const loadClassroomData = async (branchIdParam = '') => {
+    const bFilter = branchIdParam && branchIdParam !== 'all' ? branchIdParam : (selectedBranchFilter !== 'all' ? selectedBranchFilter : '');
+    try {
+      const [subjRes, todayLecRes, sumRes] = await Promise.all([
+        api.getClassroomSubjects(bFilter).catch(() => ({ subjects: [] })),
+        api.getClassroomToday(bFilter ? { branch_id: bFilter } : {}).catch(() => null),
+        api.getClassroomSummary(bFilter ? { branch_id: bFilter } : {}).catch(() => null),
+      ]);
+      const sList = subjRes?.subjects || [];
+      setClassroomSubjects(sList);
+      if (todayLecRes) {
+        setActiveLecture(todayLecRes.active_session || null);
+        setTodayLectures(todayLecRes.today_sessions || []);
+        setClassroomTodayRecords(todayLecRes.records || []);
+        setClassroomStats(todayLecRes.stats || null);
+        if (todayLecRes.active_session?.subject_id) {
+          setSelectedSubjectId(String(todayLecRes.active_session.subject_id));
+        } else {
+          setSelectedSubjectId('');
+        }
+      } else {
+        setSelectedSubjectId('');
+      }
+      if (sumRes) {
+        setClassroomSummary(sumRes);
+      }
+    } catch (e) {
+      console.warn('Could not load classroom data:', e);
+    }
+  };
+
   // Load Dashboard Data
   const loadDashboardData = async () => {
     try {
@@ -328,8 +380,13 @@ export default function UnifiedAdminPanel() {
 
       if (todayRes) setTodayData(todayRes);
       if (studentsRes) setStudents(studentsRes.students || []);
+      let resolvedClassroom = isClassroomMode;
       if (settingsRes?.settings) {
         const s = settingsRes.settings;
+        if (s.attendance_mode) {
+          setClassroomModeOverride(s.attendance_mode);
+          resolvedClassroom = isCollege && s.attendance_mode.toLowerCase() === 'classroom';
+        }
         setCompanyInfo({
           address: s['Address'] || '',
           contact: s['Contact'] || '',
@@ -354,6 +411,9 @@ export default function UnifiedAdminPanel() {
           kiosk_url: kioskRes.kiosk_url || `/kiosk/${kioskRes.slug}`,
           company_name: kioskRes.company_name || ''
         });
+      }
+      if (resolvedClassroom) {
+        await loadClassroomData();
       }
     } catch (err) {
       console.error("Error loading panel data:", err);
@@ -451,16 +511,21 @@ export default function UnifiedAdminPanel() {
       if (result.name && result.name !== 'Unknown') {
         setRecognizedName(`✓ Recognized: ${result.name}`);
         const isCheckout = result.status === 'checkout_success';
-        const isCompleted = result.status === 'already_completed';
+        const isCompleted = result.status === 'already_completed' || result.status === 'already_marked_lecture';
         const isBlocked = result.status === 'checkout_blocked';
-        const timeVal = formatTimeIST(result.checkout_time || result.checkin_time || getLiveTimeIST());
+        const isLectureOk = result.status === 'lecture_marked_success';
+        const timeVal = formatTimeIST(result.marked_at || result.checkout_time || result.checkin_time || getLiveTimeIST());
 
         setAttendanceSuccessModal({
           open: true,
           name: result.name,
           type: isCheckout ? 'checkout' : isCompleted || isBlocked ? 'info' : 'checkin',
           time: timeVal,
-          statusBadge: isBlocked ? 'Scan Cooldown' : isCompleted ? 'Attendance Completed' : isCheckout ? 'Check-Out Recorded' : (result.day_status || 'Check-In Recorded'),
+          statusBadge: isLectureOk
+            ? `Present • ${result.subject_name || 'Lecture'}`
+            : isCompleted && result.subject_name
+              ? `Already Marked • ${result.subject_name}`
+              : isBlocked ? 'Scan Cooldown' : isCompleted ? 'Attendance Completed' : isCheckout ? 'Check-Out Recorded' : (result.day_status || 'Check-In Recorded'),
           message: result.message || 'Biometric attendance verified successfully!'
         });
       }
@@ -702,12 +767,83 @@ export default function UnifiedAdminPanel() {
     }
   };
 
+  // Classroom Subject & Lecture Handlers
+  const handleStartLecture = async (subjOverride = '') => {
+    const targetSubjId = subjOverride || selectedSubjectId;
+    if (!targetSubjId) {
+      alert('Please select or add a subject first.');
+      return;
+    }
+    setLectureBusy(true);
+    try {
+      await api.startLecture({
+        subject_id: Number(targetSubjId),
+        branch_id: selectedBranchFilter !== 'all' ? selectedBranchFilter : ''
+      });
+      await loadClassroomData();
+    } catch (err) {
+      alert(err.message || 'Failed to start lecture session.');
+    } finally {
+      setLectureBusy(false);
+    }
+  };
+
+  const handleEndLecture = async () => {
+    setLectureBusy(true);
+    try {
+      await api.endLecture({
+        branch_id: selectedBranchFilter !== 'all' ? selectedBranchFilter : ''
+      });
+      setSelectedSubjectId('');
+      await loadClassroomData();
+    } catch (err) {
+      alert(err.message || 'Failed to end lecture session.');
+    } finally {
+      setLectureBusy(false);
+    }
+  };
+
+  const handleAddClassroomSubject = async () => {
+    const nm = newSubjectForm.name.trim();
+    if (!nm) return;
+    setLectureBusy(true);
+    try {
+      await api.saveClassroomSubjects({
+        name: nm,
+        code: newSubjectForm.code.trim(),
+        faculty_name: newSubjectForm.faculty_name.trim(),
+        branch_id: selectedBranchFilter !== 'all' ? selectedBranchFilter : ''
+      });
+      setNewSubjectForm({ name: '', code: '', faculty_name: '' });
+      setSettingsAlert({ text: `Subject "${nm}" saved successfully.`, type: 'success' });
+      await loadClassroomData();
+    } catch (err) {
+      setSettingsAlert({ text: err.message || 'Failed to add subject.', type: 'error' });
+    } finally {
+      setLectureBusy(false);
+    }
+  };
+
+  const handleDeleteClassroomSubject = async (subjectId, subjectName) => {
+    if (!window.confirm(`Delete subject "${subjectName}"? Its past lecture logs will also be removed.`)) return;
+    try {
+      await api.deleteClassroomSubject(subjectId);
+      await loadClassroomData();
+    } catch (err) {
+      alert(err.message || 'Failed to delete subject.');
+    }
+  };
+
   // Download Excel
   const handleDownloadExcel = async () => {
     setDownloading(true);
     try {
-      const now = new Date();
-      await api.downloadExcel(now.getMonth() + 1, now.getFullYear());
+      if (isClassroomMode) {
+        await api.downloadClassroomExcel(selectedBranchFilter !== 'all' ? selectedBranchFilter : '');
+      } else {
+        const now = new Date();
+        await api.downloadExcel(now.getMonth() + 1, now.getFullYear());
+      }
     } catch (err) {
       alert(err.message || 'Failed to download attendance Excel.');
     } finally {
@@ -953,6 +1089,91 @@ export default function UnifiedAdminPanel() {
     ? Math.min(100, Math.round((networkPunches / networkHeadcount) * 100))
     : 0;
 
+  const renderLectureControlBar = () => {
+    if (!isClassroomMode) return null;
+    return (
+      <div className="payroll-filter-bar" style={{ marginBottom: '18px' }}>
+        <div className="payroll-controls-left" style={{ flexWrap: 'wrap', gap: '12px' }}>
+          <div className="payroll-control-group">
+            <label className="payroll-control-label">Subject Lecture:</label>
+            <select
+              className="payroll-input"
+              value={selectedSubjectId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSelectedSubjectId(val);
+                if (val) handleStartLecture(val);
+              }}
+              disabled={lectureBusy || classroomSubjects.length === 0}
+              style={{ minWidth: '210px' }}
+            >
+              {classroomSubjects.length === 0 ? (
+                <option value="">No subjects added yet</option>
+              ) : (
+                <>
+                  {!activeLecture && (
+                    <option value="">-- Select Subject to Start Lecture --</option>
+                  )}
+                  {classroomSubjects.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.name}{s.code ? ` (${s.code})` : ''}
+                    </option>
+                  ))}
+                </>
+              )}
+            </select>
+          </div>
+
+          {classroomSubjects.length === 0 && (
+            <button
+              type="button"
+              className="btn-solid-primary"
+              onClick={() => { setActiveTab('settings'); setSettingsSubTab('shift'); setSidebarCollapsed(true); }}
+            >
+              + Add Subjects First
+            </button>
+          )}
+
+          {lectureBusy && (
+            <span style={{ fontSize: '0.82rem', color: '#5B50E5', fontWeight: 600 }}>
+              Updating lecture...
+            </span>
+          )}
+
+          {activeLecture && (
+            <>
+              <span
+                className="payroll-status-badge approved"
+                style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+              >
+                Live: {activeLecture.subject_name} • {activeLecture.started_at_formatted} ({classroomStats?.active_session_present ?? 0} Present)
+              </span>
+              <button
+                type="button"
+                className="btn-outline"
+                disabled={lectureBusy}
+                onClick={handleEndLecture}
+              >
+                End Lecture
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="payroll-controls-right">
+          <button
+            type="button"
+            className="btn-outline"
+            onClick={handleDownloadExcel}
+            disabled={downloading}
+          >
+            {downloading ? 'Exporting...' : 'Export Subject Excel'}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const renderBranchFilterPills = () => {
     if (!isMasterAdmin || branches.length === 0) return null;
     return (
@@ -1168,9 +1389,11 @@ export default function UnifiedAdminPanel() {
                 <div className="mb-hub-header-left">
                   <h2>{isCollege ? 'College Departments & Campus Hub' : 'Multi-Branch & Campus Network'}</h2>
                   <p>
-                    {isCollege
-                      ? 'Centralized Principal & Campus Admin monitoring across all academic departments.'
-                      : 'Centralized monitoring for regional offices, satellite branches, and college internship partner centers.'}
+                    {isClassroomMode
+                      ? 'Classroom Setup Mode • Subject-wise lecture tracking across all college departments (1-scan Present, 75% criteria).'
+                      : isCollege
+                        ? 'Internship & Campus Hub • Centralized monitoring across all college departments & internship partners.'
+                        : 'Centralized monitoring for regional offices, satellite branches, and college internship partner centers.'}
                   </p>
                 </div>
                 <div>
@@ -1610,7 +1833,501 @@ export default function UnifiedAdminPanel() {
               TAB 1: OVERVIEW (RIVERO DASHBOARD EXACT REPRODUCTION)
               ========================================================================== */}
           {activeTab === 'overview' && (
-            <div>
+            isClassroomMode ? (() => {
+              const subjNames = classroomSummary.subjects && classroomSummary.subjects.length > 0
+                ? classroomSummary.subjects
+                : classroomSubjects.map((s) => s.name);
+              const chartSubjects = subjNames.slice(0, 7).map((sname) => {
+                const stus = classroomSummary.students || [];
+                let att = 0;
+                let tot = 0;
+                stus.forEach((st) => {
+                  const b = st.subjects?.[sname];
+                  if (b) {
+                    att += b.attended || 0;
+                    tot += b.total || 0;
+                  }
+                });
+                return {
+                  name: sname,
+                  pct: tot > 0 ? Math.round((att / tot) * 100) : 0,
+                  hasData: tot > 0
+                };
+              });
+
+              const eligibleCount = (classroomSummary.students || []).filter((s) => !s.below_75).length;
+              const defaulterCount = classroomSummary.defaulter_count || 0;
+              const activePresentCount = classroomStats?.active_session_present ?? 0;
+              const avgPct = classroomSummary.avg_attendance_pct ?? 0;
+
+              // Semi-circle arc length = pi * 65 = 204.2
+              const ARC_LEN = 204.2;
+              const eligibleFrac = totalStudents > 0 ? Math.min(1, Math.max(0, eligibleCount / totalStudents)) : 0;
+              const eligibleLen = eligibleFrac * ARC_LEN;
+
+              const hasAnyTrend = (classroomSummary.total_lectures || 0) > 0 && chartSubjects.length > 0;
+              const plotPoints = chartSubjects.length === 1
+                ? [
+                    { x: 60, y: 175, label: 'Start', pct: 0 },
+                    { x: 600, y: 175 - (chartSubjects[0].pct / 100) * 155, label: chartSubjects[0].name, pct: chartSubjects[0].pct }
+                  ]
+                : chartSubjects.map((cs, idx) => {
+                    const stepX = chartSubjects.length > 1 ? 540 / (chartSubjects.length - 1) : 0;
+                    return {
+                      x: Math.round(60 + idx * stepX),
+                      y: Math.round(175 - (cs.pct / 100) * 155),
+                      label: cs.name.length > 10 ? `${cs.name.slice(0, 9)}…` : cs.name,
+                      pct: cs.pct
+                    };
+                  });
+
+              const linePathD = plotPoints.length > 0
+                ? plotPoints.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ')
+                : '';
+              const areaPathD = plotPoints.length > 0
+                ? `${linePathD} L ${plotPoints[plotPoints.length - 1].x} 175 L ${plotPoints[0].x} 175 Z`
+                : '';
+              const lastPt = plotPoints[plotPoints.length - 1] || { x: 600, y: 175 };
+
+              const miniSubjectBars = Array.from({ length: 7 }, (_, i) => {
+                if (chartSubjects[i]) {
+                  return Math.max(15, chartSubjects[i].pct);
+                }
+                return [35, 50, 62, 48, 65, 72, Math.max(15, Math.round(avgPct))][i];
+              });
+
+              return (
+                <div>
+                  {renderLectureControlBar()}
+
+                  {/* 4 CLASSROOM KPI CARDS DIRECTLY ABOVE CHARTS */}
+                  <div className="payroll-kpi-grid" style={{ marginBottom: '20px' }}>
+                    <div className="payroll-kpi-card">
+                      <div className="payroll-kpi-info">
+                        <span className="payroll-kpi-label">Active Lecture</span>
+                        <span className="payroll-kpi-val" style={{ fontSize: '1.15rem' }}>
+                          {activeLecture ? activeLecture.subject_name : 'No Lecture Active'}
+                        </span>
+                        <span style={{ fontSize: '0.78rem', color: activeLecture ? '#16A34A' : '#64748B' }}>
+                          {activeLecture
+                            ? `Started ${activeLecture.started_at_formatted} • ${activePresentCount} scanned`
+                            : 'Select a subject above to start a lecture'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="payroll-kpi-card">
+                      <div className="payroll-kpi-info">
+                        <span className="payroll-kpi-label">Today&apos;s Lectures</span>
+                        <span className="payroll-kpi-val">{classroomStats?.todays_lectures ?? todayLectures.length}</span>
+                        <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                          Total conducted: {classroomSummary.total_lectures || 0}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="payroll-kpi-card">
+                      <div className="payroll-kpi-info">
+                        <span className="payroll-kpi-label">Enrolled Students</span>
+                        <span className="payroll-kpi-val">{totalStudents}</span>
+                        <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                          {classroomSubjects.length} subjects configured
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="payroll-kpi-card">
+                      <div className="payroll-kpi-info">
+                        <span className="payroll-kpi-label">Avg Subject Rate</span>
+                        <span className="payroll-kpi-val">{avgPct}%</span>
+                        <span style={{ fontSize: '0.78rem', color: defaulterCount > 0 ? '#DC2626' : '#16A34A' }}>
+                          {defaulterCount > 0
+                            ? `${defaulterCount} student(s) below 75%`
+                            : 'All students meeting 75% criteria'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* TOP ROW: Area Chart (Left) + Action Buttons & Donut Gauge (Right) */}
+                  <div className="dashboard-grid-top">
+                    <div className="modern-card">
+                      <div className="card-header-flex">
+                        <div>
+                          <h3 className="card-title">Subject Attendance Trend</h3>
+                          <p className="card-subtitle">Live lecture attendance ratio across configured subjects</p>
+                        </div>
+                        <span className="badge-pill">{activeLecture ? `Live: ${activeLecture.subject_name}` : 'Subject Analytics'}</span>
+                      </div>
+
+                      {totalStudents === 0 || !hasAnyTrend ? (
+                        <div style={{ padding: '44px 20px', textAlign: 'center' }}>
+                          <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: '#EEF2FF', color: '#6857DF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: '12px' }}>
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M3 3v18h18" />
+                              <path d="m19 9-5 5-4-4-3 3" />
+                            </svg>
+                          </div>
+                          <h4 style={{ fontSize: '0.96rem', fontWeight: 600, color: '#1E293B', marginBottom: '4px' }}>
+                            No Lecture Attendance Recorded Yet
+                          </h4>
+                          <p style={{ fontSize: '0.82rem', color: '#64748B', maxWidth: '360px', margin: '0 auto 16px' }}>
+                            {totalStudents === 0
+                              ? 'Enroll students and start a subject lecture to view live classroom trends.'
+                              : 'Select a subject above, start a lecture, and scan via the Classroom Kiosk to plot subject trends.'}
+                          </p>
+                          {totalStudents === 0 ? (
+                            <button
+                              type="button"
+                              className="btn-solid-primary"
+                              onClick={() => setShowAddUserModal(true)}
+                              style={{ padding: '6px 14px', fontSize: '0.82rem' }}
+                            >
+                              Enroll First Student
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-solid-primary"
+                              onClick={() => setActiveTab('mark-attendance')}
+                              style={{ padding: '6px 14px', fontSize: '0.82rem' }}
+                            >
+                              Open Classroom Kiosk
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="area-chart-container">
+                          <svg className="area-svg" viewBox="0 0 650 200">
+                            <defs>
+                              <linearGradient id="classroomAreaGradient" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="#5B50E5" stopOpacity="0.28" />
+                                <stop offset="100%" stopColor="#5B50E5" stopOpacity="0.0" />
+                              </linearGradient>
+                            </defs>
+
+                            <line x1="40" y1="20" x2="630" y2="20" stroke="#F1F5F9" strokeWidth="1" />
+                            <text x="10" y="24" fill="#94A3B8" fontSize="11" fontWeight="500">100%</text>
+
+                            <line x1="40" y1="60" x2="630" y2="60" stroke="#F1F5F9" strokeWidth="1" />
+                            <text x="14" y="64" fill="#94A3B8" fontSize="11" fontWeight="500">75%</text>
+
+                            <line x1="40" y1="100" x2="630" y2="100" stroke="#F1F5F9" strokeWidth="1" />
+                            <text x="14" y="104" fill="#94A3B8" fontSize="11" fontWeight="500">50%</text>
+
+                            <line x1="40" y1="140" x2="630" y2="140" stroke="#F1F5F9" strokeWidth="1" />
+                            <text x="14" y="144" fill="#94A3B8" fontSize="11" fontWeight="500">25%</text>
+
+                            <line x1="40" y1="175" x2="630" y2="175" stroke="#E2E8F0" strokeWidth="1" />
+                            <text x="20" y="179" fill="#94A3B8" fontSize="11" fontWeight="500">0%</text>
+
+                            <path d={areaPathD} fill="url(#classroomAreaGradient)" />
+                            <path d={linePathD} fill="none" stroke="#5B50E5" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+
+                            <line x1={lastPt.x} y1={lastPt.y} x2={lastPt.x} y2="175" stroke="#5B50E5" strokeWidth="1.5" strokeDasharray="3 3" />
+                            {plotPoints.map((pt, idx) => (
+                              <g key={idx}>
+                                <circle cx={pt.x} cy={pt.y} r="5" fill="#5B50E5" stroke="#FFFFFF" strokeWidth="2.5" />
+                                <text x={pt.x} y="195" fill="#94A3B8" fontSize="11" textAnchor="middle">
+                                  {pt.label}
+                                </text>
+                              </g>
+                            ))}
+                          </svg>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="dashboard-top-right-col">
+                      <div className="action-buttons-group dashboard-actions-above-member">
+                        <button
+                          className="btn-outline"
+                          onClick={() => setShowAddUserModal(true)}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="12" y1="5" x2="12" y2="19" />
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                          </svg>
+                          Enroll Student
+                        </button>
+
+                        <button
+                          className="btn-solid-primary"
+                          onClick={handleDownloadExcel}
+                          disabled={downloading}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                            <polyline points="7 10 12 15 17 10" />
+                            <line x1="12" y1="15" x2="12" y2="3" />
+                          </svg>
+                          {downloading ? 'Exporting...' : 'Export all'}
+                        </button>
+                      </div>
+
+                      <div className="modern-card member-attendance-card">
+                        <div className="card-header-flex">
+                          <div>
+                            <h3 className="card-title">75% Eligibility Ratio</h3>
+                            <p className="card-subtitle">Classroom criteria overview</p>
+                          </div>
+                          <span className="link-see-all" onClick={() => setActiveTab('attendance')}>See All</span>
+                        </div>
+
+                        <div className="donut-gauge-wrap">
+                          <div className="donut-svg-box">
+                            <svg width="180" height="120" viewBox="0 0 180 120">
+                              <path
+                                d="M 25 100 A 65 65 0 0 1 155 100"
+                                fill="none"
+                                stroke="#F1F5F9"
+                                strokeWidth="14"
+                                strokeLinecap="round"
+                              />
+                              {totalStudents > 0 && defaulterCount > 0 && (
+                                <path
+                                  d="M 25 100 A 65 65 0 0 1 155 100"
+                                  fill="none"
+                                  stroke="#FFB800"
+                                  strokeWidth="14"
+                                  strokeLinecap="round"
+                                />
+                              )}
+                              {totalStudents > 0 && eligibleCount > 0 && (
+                                <path
+                                  d="M 25 100 A 65 65 0 0 1 155 100"
+                                  fill="none"
+                                  stroke="#5B50E5"
+                                  strokeWidth="14"
+                                  strokeLinecap="round"
+                                  strokeDasharray={`${eligibleLen} ${ARC_LEN}`}
+                                />
+                              )}
+                            </svg>
+
+                            <div className="donut-center-text">
+                              <span className="label">Students</span>
+                              <span className="number">{totalStudents}</span>
+                            </div>
+                          </div>
+
+                          <div className="donut-legend-flex">
+                            <div className="legend-item">
+                              <span className="dot-indicator" style={{ backgroundColor: '#5B50E5' }}></span>
+                              <div>
+                                <div className="main">{eligibleCount} Eligible</div>
+                                <div className="sub">
+                                  {totalStudents > 0 ? `${Math.round((eligibleCount / totalStudents) * 100)}% >= 75%` : '0%'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="legend-item">
+                              <span className="dot-indicator" style={{ backgroundColor: '#FFB800' }}></span>
+                              <div>
+                                <div className="main">{defaulterCount} Below 75%</div>
+                                <div className="sub">
+                                  {totalStudents > 0 ? `${Math.round((defaulterCount / totalStudents) * 100)}% alert` : '0%'}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* MIDDLE ROW: 3 KPI & Mini-Chart Cards */}
+                  <div className="dashboard-grid-mid">
+                    <div className="modern-card">
+                      <div className="card-header-flex">
+                        <h3 className="card-title">{activeLecture ? `Live: ${activeLecture.subject_name}` : 'Active Lecture'}</h3>
+                        <span className="link-see-all" onClick={() => setActiveTab('attendance')}>See All</span>
+                      </div>
+
+                      <div className="metric-value-huge">
+                        {activePresentCount} <span style={{ fontSize: '1.1rem', color: '#64748B', fontWeight: '500' }}>/ {totalStudents}</span>
+                      </div>
+
+                      <div className="metric-trend-sub">
+                        {activeLecture
+                          ? `Started at ${activeLecture.started_at_formatted} • ${classroomStats?.todays_lectures ?? todayLectures.length} lectures today`
+                          : `${classroomStats?.todays_lectures ?? todayLectures.length} lectures conducted today`}
+                      </div>
+
+                      <div className="mini-bar-chart">
+                        {miniSubjectBars.map((h, idx) => (
+                          <div
+                            key={idx}
+                            className={`mini-bar ${idx === 6 ? 'highlight-amber' : ''}`}
+                            style={{ height: `${totalStudents === 0 ? 15 : h}%`, opacity: totalStudents === 0 ? 0.3 : 1 }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="modern-card">
+                      <div className="card-header-flex">
+                        <h3 className="card-title">Avg Subject Rate</h3>
+                        <span className="link-see-all" onClick={() => setActiveTab('attendance')}>Matrix</span>
+                      </div>
+
+                      <div className="metric-value-huge">
+                        {avgPct}% <span style={{ fontSize: '1.05rem', color: '#64748B', fontWeight: '500' }}>({classroomSummary.total_lectures || 0} Lectures)</span>
+                      </div>
+
+                      <div className="metric-trend-sub">
+                        {classroomSubjects.length} subjects configured • {defaulterCount > 0 ? `${defaulterCount} below 75%` : 'All meeting 75%'}
+                      </div>
+
+                      <div className="mini-bar-chart">
+                        {miniSubjectBars.map((h, idx) => (
+                          <div
+                            key={idx}
+                            className={`mini-bar ${idx === 6 ? 'highlight-purple' : ''}`}
+                            style={{ height: `${classroomSummary.total_lectures === 0 ? 15 : h}%`, opacity: classroomSummary.total_lectures === 0 ? 0.3 : 1 }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="modern-card">
+                      <div className="card-header-flex">
+                        <h3 className="card-title">Recent Lecture Scans</h3>
+                        <button
+                          className="icon-btn"
+                          style={{ width: '28px', height: '28px' }}
+                          onClick={() => setActiveTab('mark-attendance')}
+                          title="Open Classroom Kiosk"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="12" y1="5" x2="12" y2="19" />
+                            <line x1="5" y1="12" x2="19" y2="12" />
+                          </svg>
+                        </button>
+                      </div>
+
+                      <div className="recent-activity-list">
+                        {classroomTodayRecords.slice(0, 4).map((rec) => (
+                          <div key={rec.id} className="activity-item">
+                            <div className="activity-left">
+                              <div className="user-thumb-circle">
+                                {!avatarErrors[`lec_${rec.id}`] && rec.snapshot_url ? (
+                                  <img
+                                    src={resolveImageUrl(rec.snapshot_url)}
+                                    alt={rec.name}
+                                    onError={() => setAvatarErrors((prev) => ({ ...prev, [`lec_${rec.id}`]: true }))}
+                                  />
+                                ) : (
+                                  (rec.name || 'S')[0].toUpperCase()
+                                )}
+                              </div>
+                              <div>
+                                <div className="activity-name">{rec.name}</div>
+                                <div className="activity-time">{rec.subject_name} • {rec.marked_at}</div>
+                              </div>
+                            </div>
+                            <span className="status-chip present">✓ Present</span>
+                          </div>
+                        ))}
+
+                        {classroomTodayRecords.length === 0 && (
+                          <div style={{ textAlign: 'center', padding: '28px 10px', color: '#94A3B8', fontSize: '0.84rem' }}>
+                            <p style={{ margin: '0 0 8px 0' }}>No lecture scans recorded today yet.</p>
+                            <button
+                              type="button"
+                              className="btn-outline"
+                              style={{ padding: '5px 12px', fontSize: '0.78rem' }}
+                              onClick={() => setActiveTab('mark-attendance')}
+                            >
+                              Open Classroom Kiosk
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* BOTTOM ROW: Today's Lecture Attendance Feed */}
+                  <div className="modern-card">
+                    <div className="card-header-flex">
+                      <div>
+                        <h3 className="card-title">Today&apos;s Lecture Attendance Feed</h3>
+                        <p className="card-subtitle">Real-time subject-wise scans (no checkout or half-day)</p>
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          onClick={() => setActiveTab('mark-attendance')}
+                        >
+                          Open Classroom Kiosk
+                        </button>
+                        <span className="link-see-all" onClick={() => setActiveTab('attendance')}>Full Matrix →</span>
+                      </div>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table">
+                        <thead>
+                          <tr>
+                            <th>Student Name</th>
+                            <th>Subject</th>
+                            <th>Marked At</th>
+                            <th>Verification</th>
+                            <th>Photo Proof</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {classroomTodayRecords.slice(0, 10).map((rec) => (
+                            <tr key={rec.id}>
+                              <td>
+                                <div className="member-cell">
+                                  <div className="avatar">{(rec.name || 'S')[0].toUpperCase()}</div>
+                                  <div>
+                                    <div className="name">{rec.name}</div>
+                                    <div className="sub">{rec.branch_name}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td><span className="dept-pill">{rec.subject_name}</span></td>
+                              <td><strong>{rec.marked_at}</strong></td>
+                              <td><span className="dept-pill">{rec.location_status || 'Verified'}</span></td>
+                              <td>
+                                {rec.snapshot_url ? (
+                                  <button
+                                    type="button"
+                                    className="btn-outline"
+                                    style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                                    onClick={() => setModalImage(resolveImageUrl(rec.snapshot_url))}
+                                  >
+                                    View Photo
+                                  </button>
+                                ) : (
+                                  <span style={{ color: '#94A3B8', fontSize: '0.8rem' }}>No Photo</span>
+                                )}
+                              </td>
+                              <td><span className="status-chip present">{rec.status || 'Present'}</span></td>
+                            </tr>
+                          ))}
+                          {classroomTodayRecords.length === 0 && (
+                            <tr>
+                              <td colSpan="6" style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
+                                {classroomSubjects.length === 0
+                                  ? 'Add subjects first, start a lecture, and students can scan to mark attendance.'
+                                  : 'No lecture punches recorded today yet. Start a lecture above and open the Classroom Kiosk!'}
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              );
+            })() : (
+              <div>
               {/* KIOSK SHARE & ACCESS CONTROL BANNER */}
               {/* <div className="kiosk-share-banner">
                 <div className="kiosk-share-left">
@@ -2196,12 +2913,449 @@ export default function UnifiedAdminPanel() {
                 </div>
               </div>
             </div>
+            )
           )}
 
           {/* ==========================================================================
               TAB 2: ATTENDANCE FULL ROSTER VIEW
               ========================================================================== */}
           {activeTab === 'attendance' && (
+            isClassroomMode ? (() => {
+              const subjectCardsList = (classroomSummary.subject_cards && classroomSummary.subject_cards.length > 0)
+                ? classroomSummary.subject_cards
+                : classroomSubjects.map((s) => ({
+                    name: s.name,
+                    code: s.code || '',
+                    faculty_name: s.faculty_name || '',
+                    lectures_conducted: 0,
+                    today_present: 0,
+                    total_students: totalStudents,
+                    avg_pct: 0,
+                    eligible_count: 0,
+                    below_75_count: 0,
+                  }));
+
+              const activeSubjectCard = selectedSubjectCard !== 'ALL'
+                ? subjectCardsList.find((c) => c.name === selectedSubjectCard) || null
+                : null;
+
+              const todayScanByUserSubj = {};
+              classroomTodayRecords.forEach((r) => {
+                const k = `${r.name}__${r.subject_name}`;
+                if (!todayScanByUserSubj[k]) {
+                  todayScanByUserSubj[k] = r;
+                }
+              });
+
+              return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                {renderBranchFilterPills()}
+                {renderLectureControlBar()}
+
+                {/* SUBJECT-WISE ATTENDANCE SUMMARY CARDS (Click any card to inspect that subject) */}
+                <div className="payroll-kpi-grid">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setSelectedSubjectCard('ALL')}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setSelectedSubjectCard('ALL'); }}
+                    className="payroll-kpi-card"
+                    style={{
+                      cursor: 'pointer',
+                      border: selectedSubjectCard === 'ALL' ? '2px solid #5B50E5' : '1px solid #E2E8F0',
+                      background: selectedSubjectCard === 'ALL' ? '#F5F3FF' : '#FFFFFF',
+                      transition: 'all 0.15s ease'
+                    }}
+                  >
+                    <div className="payroll-kpi-info">
+                      <span className="payroll-kpi-label">All Subjects ({subjectCardsList.length})</span>
+                      <span className="payroll-kpi-val">{classroomSummary.avg_attendance_pct ?? 0}%</span>
+                      <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
+                        {classroomSummary.total_lectures || 0} total lectures • {classroomSummary.defaulter_count || 0} &lt;75%
+                      </span>
+                    </div>
+                  </div>
+
+                  {subjectCardsList.map((sc) => {
+                    const isSelected = selectedSubjectCard === sc.name;
+                    const isLiveSubj = activeLecture?.subject_name === sc.name;
+                    return (
+                      <div
+                        key={sc.name}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedSubjectCard(isSelected ? 'ALL' : sc.name)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setSelectedSubjectCard(isSelected ? 'ALL' : sc.name); }}
+                        className="payroll-kpi-card"
+                        style={{
+                          cursor: 'pointer',
+                          border: isSelected ? '2px solid #5B50E5' : '1px solid #E2E8F0',
+                          background: isSelected ? '#F5F3FF' : '#FFFFFF',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        <div className="payroll-kpi-info">
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                            <span className="payroll-kpi-label" style={{ color: isSelected ? '#5B50E5' : undefined }}>
+                              {sc.name}{sc.code ? ` (${sc.code})` : ''}
+                            </span>
+                            {isLiveSubj && (
+                              <span className="payroll-status-badge approved" style={{ fontSize: '0.68rem', padding: '2px 7px' }}>
+                                Live
+                              </span>
+                            )}
+                          </div>
+                          <span className="payroll-kpi-val">
+                            {sc.avg_pct}% <span style={{ fontSize: '0.9rem', fontWeight: 500, color: '#64748B' }}>({sc.lectures_conducted} Lec)</span>
+                          </span>
+                          <span style={{ fontSize: '0.78rem', color: sc.below_75_count > 0 ? '#DC2626' : '#16A34A' }}>
+                            Today: {sc.today_present}/{sc.total_students} Present
+                            {sc.below_75_count > 0 ? ` • ${sc.below_75_count} <75%` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* SUBJECT-SPECIFIC STUDENT ROSTER WHEN A SUBJECT CARD IS CLICKED */}
+                {activeSubjectCard ? (
+                  <div className="modern-card">
+                    <div className="card-header-flex roster-header-flex">
+                      <div>
+                        <h3 className="card-title">
+                          {activeSubjectCard.name}{activeSubjectCard.code ? ` (${activeSubjectCard.code})` : ''} — Student Attendance Listing
+                        </h3>
+                        <p className="card-subtitle">
+                          {activeSubjectCard.lectures_conducted} lecture(s) conducted • Today present: {activeSubjectCard.today_present}/{activeSubjectCard.total_students} • Avg rate: {activeSubjectCard.avg_pct}%
+                        </p>
+                      </div>
+
+                      <div className="filter-buttons-group" style={{ alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          onClick={() => setSelectedSubjectCard('ALL')}
+                        >
+                          ← All Subjects
+                        </button>
+                        {[
+                          { key: 'all', label: `All (${classroomSummary.students.length})`, variant: 'roster-filter-all' },
+                          { key: 'eligible', label: `>= 75% Eligible`, variant: 'roster-filter-present' },
+                          { key: 'below75', label: `Below 75% (${activeSubjectCard.below_75_count || 0})`, variant: 'roster-filter-absent' }
+                        ].map((f) => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            className={`btn-outline roster-filter-btn ${f.variant} ${classroomViewFilter === f.key ? 'active' : ''}`}
+                            onClick={() => setClassroomViewFilter(f.key)}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="table-responsive">
+                      <table className="roster-table">
+                        <thead>
+                          <tr>
+                            <th>Student Name</th>
+                            <th>Today in {activeSubjectCard.name}</th>
+                            <th>Lectures Attended</th>
+                            <th>Subject %</th>
+                            <th>Photo Proof</th>
+                            <th>75% Criteria</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {classroomSummary.students
+                            .filter((stu) => {
+                              const matchesName = stu.name.toLowerCase().includes(searchQuery.toLowerCase());
+                              if (!matchesName) return false;
+                              const sb = stu.subjects?.[activeSubjectCard.name];
+                              const isSubBelow = Boolean(sb && sb.total > 0 && sb.percentage < 75);
+                              if (classroomViewFilter === 'below75') return isSubBelow;
+                              if (classroomViewFilter === 'eligible') return !isSubBelow;
+                              return true;
+                            })
+                            .map((stu) => {
+                              const sb = stu.subjects?.[activeSubjectCard.name] || { attended: 0, total: 0, percentage: 0 };
+                              const scanToday = todayScanByUserSubj[`${stu.name}__${activeSubjectCard.name}`];
+                              const isSubBelow = sb.total > 0 && sb.percentage < 75;
+                              return (
+                                <tr key={`${stu.company_id}_${stu.name}`}>
+                                  <td>
+                                    <div className="member-cell">
+                                      <div className="avatar">{(stu.name || 'S')[0].toUpperCase()}</div>
+                                      <div>
+                                        <div className="name">{stu.name}</div>
+                                        <div className="sub">{stu.branch_name}</div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    {scanToday ? (
+                                      <span className="status-chip present">Present • {scanToday.marked_at}</span>
+                                    ) : (
+                                      <span className="status-chip absent">Not Scanned Today</span>
+                                    )}
+                                  </td>
+                                  <td><strong>{sb.attended} / {sb.total}</strong></td>
+                                  <td><strong style={{ color: isSubBelow ? '#DC2626' : '#5B50E5' }}>{sb.percentage}%</strong></td>
+                                  <td>
+                                    {scanToday?.snapshot_url ? (
+                                      <button
+                                        type="button"
+                                        className="btn-outline"
+                                        style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                                        onClick={() => setModalImage(resolveImageUrl(scanToday.snapshot_url))}
+                                      >
+                                        View Photo
+                                      </button>
+                                    ) : (
+                                      <span style={{ color: '#94A3B8', fontSize: '0.8rem' }}>—</span>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <span className={`status-chip ${sb.total === 0 ? 'present' : (isSubBelow ? 'absent' : 'present')}`}>
+                                      {sb.total === 0 ? 'No Lectures' : (isSubBelow ? 'Below 75%' : 'Eligible')}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          {classroomSummary.students.length === 0 && (
+                            <tr>
+                              <td colSpan="6" style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
+                                No students enrolled yet in this department.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* SUBJECT-BY-SUBJECT SUMMARY LISTING */}
+                    <div className="modern-card">
+                      <div className="card-header-flex roster-header-flex">
+                        <div>
+                          <h3 className="card-title">Subject-Wise Attendance Summary ({subjectCardsList.length})</h3>
+                          <p className="card-subtitle">Click any subject card above or &quot;View Students&quot; to open that subject&apos;s attendance list</p>
+                        </div>
+                      </div>
+
+                      <div className="table-responsive">
+                        <table className="roster-table">
+                          <thead>
+                            <tr>
+                              <th>Subject</th>
+                              <th>Lectures Conducted</th>
+                              <th>Today&apos;s Present</th>
+                              <th>Avg Attendance</th>
+                              <th>Below 75%</th>
+                              <th style={{ textAlign: 'right' }}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {subjectCardsList.map((sc) => (
+                              <tr key={sc.name}>
+                                <td>
+                                  <strong>{sc.name}</strong>
+                                  {sc.code && <span style={{ color: '#64748B', fontSize: '0.8rem', marginLeft: '6px' }}>({sc.code})</span>}
+                                  {activeLecture?.subject_name === sc.name && (
+                                    <span className="payroll-status-badge approved" style={{ marginLeft: '8px', fontSize: '0.7rem', padding: '2px 7px' }}>
+                                      Live
+                                    </span>
+                                  )}
+                                </td>
+                                <td><strong>{sc.lectures_conducted}</strong></td>
+                                <td>{sc.today_present} / {sc.total_students}</td>
+                                <td><strong style={{ color: '#5B50E5' }}>{sc.avg_pct}%</strong></td>
+                                <td>
+                                  <span className={`status-chip ${sc.below_75_count > 0 ? 'absent' : 'present'}`}>
+                                    {sc.below_75_count > 0 ? `${sc.below_75_count} Alert` : 'All Eligible'}
+                                  </span>
+                                </td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <button
+                                    type="button"
+                                    className="btn-outline"
+                                    style={{ padding: '5px 12px', fontSize: '0.8rem' }}
+                                    onClick={() => setSelectedSubjectCard(sc.name)}
+                                  >
+                                    View Students →
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                            {subjectCardsList.length === 0 && (
+                              <tr>
+                                <td colSpan="6" style={{ textAlign: 'center', padding: '24px 0', color: '#94A3B8' }}>
+                                  No subjects added yet. Go to Class Settings → Subjects to add subjects.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* FULL STUDENT × SUBJECT MATRIX */}
+                    <div className="modern-card">
+                      <div className="card-header-flex roster-header-flex">
+                        <div>
+                          <h3 className="card-title">Student × Subject Attendance Matrix</h3>
+                          <p className="card-subtitle">Cumulative lecture attendance across all subjects with 75% eligibility tracking</p>
+                        </div>
+
+                        <div className="filter-buttons-group">
+                          {[
+                            { key: 'all', label: `All (${classroomSummary.students.length})`, variant: 'roster-filter-all' },
+                            { key: 'eligible', label: `>= 75% Eligible`, variant: 'roster-filter-present' },
+                            { key: 'below75', label: `Below 75% (${classroomSummary.defaulter_count || 0})`, variant: 'roster-filter-absent' }
+                          ].map((f) => (
+                            <button
+                              key={f.key}
+                              type="button"
+                              className={`btn-outline roster-filter-btn ${f.variant} ${classroomViewFilter === f.key ? 'active' : ''}`}
+                              onClick={() => setClassroomViewFilter(f.key)}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="table-responsive">
+                        <table className="roster-table">
+                          <thead>
+                            <tr>
+                              <th>Student Name</th>
+                              {(classroomSummary.subjects || []).map((sname) => (
+                                <th key={sname} style={{ cursor: 'pointer' }} onClick={() => setSelectedSubjectCard(sname)}>
+                                  {sname}
+                                </th>
+                              ))}
+                              <th>Total Attended</th>
+                              <th>Overall %</th>
+                              <th>75% Criteria</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {classroomSummary.students
+                              .filter((stu) => {
+                                const matchesName = stu.name.toLowerCase().includes(searchQuery.toLowerCase());
+                                if (!matchesName) return false;
+                                if (classroomViewFilter === 'below75') return stu.below_75;
+                                if (classroomViewFilter === 'eligible') return stu.total_conducted === 0 || !stu.below_75;
+                                return true;
+                              })
+                              .map((stu) => (
+                                <tr key={`${stu.company_id}_${stu.name}`}>
+                                  <td>
+                                    <div className="member-cell">
+                                      <div className="avatar">{(stu.name || 'S')[0].toUpperCase()}</div>
+                                      <div>
+                                        <div className="name">{stu.name}</div>
+                                        <div className="sub">{stu.branch_name}</div>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  {(classroomSummary.subjects || []).map((sname) => {
+                                    const sb = stu.subjects?.[sname];
+                                    return (
+                                      <td key={sname}>
+                                        {sb ? (
+                                          <span style={{ fontWeight: 600, color: sb.total > 0 && sb.percentage < 75 ? '#DC2626' : '#0F172A' }}>
+                                            {sb.attended}/{sb.total} <span style={{ color: '#64748B', fontSize: '0.78rem' }}>({sb.percentage}%)</span>
+                                          </span>
+                                        ) : '—'}
+                                      </td>
+                                    );
+                                  })}
+                                  <td><strong>{stu.total_attended} / {stu.total_conducted}</strong></td>
+                                  <td><strong style={{ color: '#5B50E5' }}>{stu.overall_pct}%</strong></td>
+                                  <td>
+                                    <span className={`status-chip ${stu.total_conducted === 0 ? 'present' : (stu.below_75 ? 'absent' : 'present')}`}>
+                                      {stu.total_conducted === 0 ? 'No Lectures' : (stu.below_75 ? 'Below 75%' : 'Eligible')}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            {classroomSummary.students.length === 0 && (
+                              <tr>
+                                <td colSpan={4 + (classroomSummary.subjects?.length || 0)} style={{ textAlign: 'center', padding: '28px 0', color: '#94A3B8' }}>
+                                  No students enrolled yet in this department.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="modern-card">
+                  <div className="card-header-flex roster-header-flex">
+                    <div>
+                      <h3 className="card-title">Today&apos;s Subject Scans ({classroomTodayRecords.length})</h3>
+                      <p className="card-subtitle">Filter by lecture session conducted today</p>
+                    </div>
+                    <select
+                      className="payroll-input"
+                      value={lectureSessionFilter}
+                      onChange={(e) => setLectureSessionFilter(e.target.value)}
+                    >
+                      <option value="">All Today&apos;s Lectures ({todayLectures.length})</option>
+                      {todayLectures.map((ls) => (
+                        <option key={ls.id} value={String(ls.id)}>
+                          {ls.subject_name} ({ls.started_at_formatted}{ls.is_active ? ' • Live' : ''})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="table-responsive">
+                    <table className="roster-table">
+                      <thead>
+                        <tr>
+                          <th>Student Name</th>
+                          <th>Subject</th>
+                          <th>Marked At</th>
+                          <th>Verification</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {classroomTodayRecords
+                          .filter((r) => !lectureSessionFilter || String(r.session_id) === lectureSessionFilter)
+                          .map((r) => (
+                            <tr key={r.id}>
+                              <td><strong>{r.name}</strong></td>
+                              <td><span className="dept-pill">{r.subject_name}</span></td>
+                              <td>{r.marked_at}</td>
+                              <td><span className="dept-pill">{r.location_status || 'Verified'}</span></td>
+                              <td><span className="status-chip present">{r.status || 'Present'}</span></td>
+                            </tr>
+                          ))}
+                        {classroomTodayRecords.length === 0 && (
+                          <tr>
+                            <td colSpan="5" style={{ textAlign: 'center', padding: '24px 0', color: '#94A3B8' }}>
+                              No lecture attendance scans recorded today yet.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+              );
+            })() : (
             <div>
               {/* BRANCH / DEPARTMENT FILTER PILLS FOR MASTER ADMIN */}
               {renderBranchFilterPills()}
@@ -2313,6 +3467,7 @@ export default function UnifiedAdminPanel() {
                 </div>
               </div>
             </div>
+            )
           )}
 
           {/* ==========================================================================
@@ -2320,10 +3475,58 @@ export default function UnifiedAdminPanel() {
               ========================================================================== */}
           {activeTab === 'mark-attendance' && (
             <div className="modern-card kiosk-card-modern">
-              <h3 className="card-title" style={{ fontSize: '1.25rem', marginBottom: '3px' }}>Biometric Face Attendance</h3>
-              <p className="card-subtitle" style={{ maxWidth: '420px', margin: '0 auto 10px auto', fontSize: '0.82rem' }}>
-                Look directly into the camera with clear lighting for instant biometric verification.
+              <h3 className="card-title" style={{ fontSize: '1.25rem', marginBottom: '3px' }}>
+                {isClassroomMode ? 'Classroom Subject Face Kiosk' : 'Biometric Face Attendance'}
+              </h3>
+              <p className="card-subtitle" style={{ maxWidth: '460px', margin: '0 auto 10px auto', fontSize: '0.82rem' }}>
+                {isClassroomMode
+                  ? 'Select the current subject lecture, start session, and let students scan — 1 scan marks Present (no checkout).'
+                  : 'Look directly into the camera with clear lighting for instant biometric verification.'}
               </p>
+
+              {isClassroomMode && (
+                <div style={{ maxWidth: '560px', margin: '0 auto 14px auto', display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center', alignItems: 'center' }}>
+                  <select
+                    className="payroll-input"
+                    value={selectedSubjectId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedSubjectId(val);
+                      if (val) handleStartLecture(val);
+                    }}
+                    disabled={lectureBusy || classroomSubjects.length === 0}
+                  >
+                    {classroomSubjects.length === 0 ? (
+                      <option value="">No subjects configured</option>
+                    ) : (
+                      <>
+                        {!activeLecture && (
+                          <option value="">-- Select Subject to Start Lecture --</option>
+                        )}
+                        {classroomSubjects.map((s) => (
+                          <option key={s.id} value={String(s.id)}>{s.name}</option>
+                        ))}
+                      </>
+                    )}
+                  </select>
+                  {activeLecture && (
+                    <>
+                      <span className="payroll-status-badge approved">
+                        Live: {activeLecture.subject_name} ({activeLecture.started_at_formatted})
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        disabled={lectureBusy}
+                        onClick={handleEndLecture}
+                        style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                      >
+                        End Lecture
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="video-view-wrap">
                 <video ref={videoRef} width="640" height="480" autoPlay playsInline muted />
@@ -3074,7 +4277,7 @@ export default function UnifiedAdminPanel() {
               {/* Vertical Secondary Sub-Sidebar (Exact same layout & font as Payroll) */}
               <aside className="payroll-secondary-sidebar">
                 <div className="payroll-secondary-header">
-                  <div className="payroll-sec-badge">{isCollege ? 'Class & Policy' : 'Shift & Policy'}</div>
+                  <div className="payroll-sec-badge">{isClassroomMode ? 'Classroom & Policy' : isCollege ? 'Class & Policy' : 'Shift & Policy'}</div>
                 </div>
 
                 <nav className="payroll-secondary-nav">
@@ -3082,10 +4285,10 @@ export default function UnifiedAdminPanel() {
                     type="button"
                     className={`payroll-sec-nav-item ${settingsSubTab === 'shift' ? 'active' : ''}`}
                     onClick={() => setSettingsSubTab('shift')}
-                    title={isCollege ? 'Class Timings & Rules' : 'Shift Timings & Attendance Rules'}
+                    title={isClassroomMode ? 'Subjects & Lecture Management' : isCollege ? 'Class Timings & Rules' : 'Shift Timings & Attendance Rules'}
                   >
                     <ShiftSettingsIcon size={18} />
-                    <span className="payroll-sec-label">{isCollege ? 'Class & Rules' : 'Shift & Rules'}</span>
+                    <span className="payroll-sec-label">{isClassroomMode ? 'Subjects' : isCollege ? 'Class & Rules' : 'Shift & Rules'}</span>
                   </button>
 
                   <button
@@ -3123,7 +4326,11 @@ export default function UnifiedAdminPanel() {
                     </div>
                     <div className="tenant-info">
                       <div className="name">{user?.branch_name || user?.company_name || 'Workspace'}</div>
-                      <div className="role">{formatShiftTime(companyInfo.check_in_time)} – {formatShiftTime(companyInfo.check_out_time)}</div>
+                      <div className="role">
+                        {isClassroomMode
+                          ? `${classroomSubjects.length} Subjects Active`
+                          : `${formatShiftTime(companyInfo.check_in_time)} – ${formatShiftTime(companyInfo.check_out_time)}`}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -3160,43 +4367,54 @@ export default function UnifiedAdminPanel() {
                 {/* Top Filter / Quick Timings Controls Bar */}
                 <div className="payroll-filter-bar">
                   <div className="payroll-controls-left">
-                    <div className="payroll-control-group">
-                      <label className="payroll-control-label">{isCollege ? 'Class Start:' : 'Shift Start:'}</label>
-                      <input
-                        type="time"
-                        className="payroll-input"
-                        value={companyInfo.check_in_time}
-                        onChange={(e) => setCompanyInfo({ ...companyInfo, check_in_time: e.target.value })}
-                        required
-                      />
-                    </div>
+                    {isClassroomMode ? (
+                      <>
+                        <span className="payroll-status-badge approved">Classroom Setup • Subject Lectures</span>
+                        <span style={{ fontSize: '0.84rem', color: '#475569', fontWeight: 500 }}>
+                          1-Scan Present per lecture • No check-out or half-day
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <div className="payroll-control-group">
+                          <label className="payroll-control-label">{isCollege ? 'Class Start:' : 'Shift Start:'}</label>
+                          <input
+                            type="time"
+                            className="payroll-input"
+                            value={companyInfo.check_in_time}
+                            onChange={(e) => setCompanyInfo({ ...companyInfo, check_in_time: e.target.value })}
+                            required
+                          />
+                        </div>
 
-                    <div className="payroll-control-group">
-                      <label className="payroll-control-label">{isCollege ? 'Class End:' : 'Shift End:'}</label>
-                      <input
-                        type="time"
-                        className="payroll-input"
-                        value={companyInfo.check_out_time}
-                        onChange={(e) => setCompanyInfo({ ...companyInfo, check_out_time: e.target.value })}
-                        required
-                      />
-                    </div>
+                        <div className="payroll-control-group">
+                          <label className="payroll-control-label">{isCollege ? 'Class End:' : 'Shift End:'}</label>
+                          <input
+                            type="time"
+                            className="payroll-input"
+                            value={companyInfo.check_out_time}
+                            onChange={(e) => setCompanyInfo({ ...companyInfo, check_out_time: e.target.value })}
+                            required
+                          />
+                        </div>
 
-                    {!isCollege && (
-                      <div className="payroll-control-group">
-                        <label className="payroll-control-label">Required Hrs:</label>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="1"
-                          max="24"
-                          className="payroll-input"
-                          style={{ width: '70px' }}
-                          value={companyInfo.required_hours}
-                          onChange={(e) => setCompanyInfo({ ...companyInfo, required_hours: e.target.value })}
-                          required
-                        />
-                      </div>
+                        {!isCollege && (
+                          <div className="payroll-control-group">
+                            <label className="payroll-control-label">Required Hrs:</label>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="1"
+                              max="24"
+                              className="payroll-input"
+                              style={{ width: '70px' }}
+                              value={companyInfo.required_hours}
+                              onChange={(e) => setCompanyInfo({ ...companyInfo, required_hours: e.target.value })}
+                              required
+                            />
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -3220,7 +4438,41 @@ export default function UnifiedAdminPanel() {
 
                 {/* Top 4 KPI Cards (Exact Payroll Proportions) */}
                 <div className="payroll-kpi-grid">
-                  {isCollege ? (
+                  {isClassroomMode ? (
+                    <>
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Subjects Configured</span>
+                          <span className="payroll-kpi-val">{classroomSubjects.length}</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Today&apos;s Lectures</span>
+                          <span className="payroll-kpi-val">{classroomStats?.todays_lectures ?? todayLectures.length}</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Classroom Radius</span>
+                          <span className="payroll-kpi-val">{companyInfo.geofence_radius || 25}m</span>
+                        </div>
+                      </div>
+
+                      <div className="payroll-kpi-card">
+                        <div className="payroll-kpi-info">
+                          <span className="payroll-kpi-label">Security Locks</span>
+                          <div>
+                            <span className={`payroll-status-badge ${companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'approved' : 'calculated'}`}>
+                              {companyInfo.geofence_enabled || companyInfo.ip_verification_enabled ? 'Enforced' : 'Standard'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  ) : isCollege ? (
                     <>
                       <div className="payroll-kpi-card">
                         <div className="payroll-kpi-info">
@@ -3293,8 +4545,96 @@ export default function UnifiedAdminPanel() {
                   )}
                 </div>
 
-                {/* SUB-TAB 1: SHIFT / CLASS TIMINGS TABLE */}
+                {/* SUB-TAB 1: SUBJECTS (Classroom) OR SHIFT / CLASS TIMINGS TABLE */}
                 {settingsSubTab === 'shift' && (
+                  isClassroomMode ? (
+                    <div className="modern-card">
+                      <div className="card-header-flex" style={{ flexWrap: 'wrap', gap: '12px' }}>
+                        <div>
+                          <h3 className="card-title">Department Subjects ({classroomSubjects.length})</h3>
+                          <p className="card-subtitle">
+                            Add subjects taught in this classroom/department for lecture-wise attendance tracking
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="payroll-filter-bar" style={{ marginBottom: '16px' }}>
+                        <div className="payroll-controls-left" style={{ flexWrap: 'wrap', gap: '10px', flex: 1 }}>
+                          <input
+                            type="text"
+                            className="payroll-input"
+                            placeholder="Subject Name (e.g., DBMS) *"
+                            value={newSubjectForm.name}
+                            onChange={(e) => setNewSubjectForm({ ...newSubjectForm, name: e.target.value })}
+                            style={{ minWidth: '180px' }}
+                          />
+                          <input
+                            type="text"
+                            className="payroll-input"
+                            placeholder="Code (e.g., CS401)"
+                            value={newSubjectForm.code}
+                            onChange={(e) => setNewSubjectForm({ ...newSubjectForm, code: e.target.value })}
+                            style={{ width: '130px' }}
+                          />
+                          <input
+                            type="text"
+                            className="payroll-input"
+                            placeholder="Faculty Name (Optional)"
+                            value={newSubjectForm.faculty_name}
+                            onChange={(e) => setNewSubjectForm({ ...newSubjectForm, faculty_name: e.target.value })}
+                            style={{ minWidth: '160px' }}
+                          />
+                          <button
+                            type="button"
+                            className="btn-solid-primary"
+                            disabled={lectureBusy || !newSubjectForm.name.trim()}
+                            onClick={handleAddClassroomSubject}
+                          >
+                            + Add Subject
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="table-responsive">
+                        <table className="roster-table payroll-table">
+                          <thead>
+                            <tr>
+                              <th>Subject Name</th>
+                              <th>Code</th>
+                              <th>Faculty</th>
+                              <th style={{ textAlign: 'right' }}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {classroomSubjects.map((sub) => (
+                              <tr key={sub.id}>
+                                <td><strong>{sub.name}</strong></td>
+                                <td>{sub.code || '—'}</td>
+                                <td>{sub.faculty_name || '—'}</td>
+                                <td style={{ textAlign: 'right' }}>
+                                  <button
+                                    type="button"
+                                    className="btn-outline"
+                                    style={{ color: '#DC2626', borderColor: '#FECACA', padding: '4px 10px', fontSize: '0.78rem' }}
+                                    onClick={() => handleDeleteClassroomSubject(sub.id, sub.name)}
+                                  >
+                                    Remove
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                            {classroomSubjects.length === 0 && (
+                              <tr>
+                                <td colSpan="4" style={{ textAlign: 'center', padding: '24px 0', color: '#94A3B8' }}>
+                                  No subjects added yet. Add your first subject above (e.g., DBMS, Operating Systems).
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
                   <div className="modern-card">
                     <div className="card-header-flex">
                       <div>
@@ -3393,6 +4733,7 @@ export default function UnifiedAdminPanel() {
                       </table>
                     </div>
                   </div>
+                  )
                 )}
 
                 {/* SUB-TAB 2: ORGANIZATION / DEPARTMENT & KIOSK PORTAL TABLE */}

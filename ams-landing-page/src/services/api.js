@@ -266,6 +266,59 @@ class ApiService {
     a.remove();
     window.URL.revokeObjectURL(downloadUrl);
   }
+
+  // College Classroom / Subject-Wise Lecture Attendance Endpoints
+  getClassroomSubjects(branchId = '') {
+    const query = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+    return this.request(`/classroom/subjects${query}`, { method: 'GET' });
+  }
+
+  saveClassroomSubjects(payload) {
+    return this.request('/classroom/subjects', { method: 'POST', body: payload });
+  }
+
+  deleteClassroomSubject(subjectId) {
+    return this.request(`/classroom/subjects/${subjectId}`, { method: 'DELETE' });
+  }
+
+  getActiveLecture(branchId = '') {
+    const query = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+    return this.request(`/classroom/sessions/active${query}`, { method: 'GET' });
+  }
+
+  startLecture(payload) {
+    return this.request('/classroom/sessions/start', { method: 'POST', body: payload });
+  }
+
+  endLecture(payload = {}) {
+    return this.request('/classroom/sessions/end', { method: 'POST', body: payload });
+  }
+
+  getClassroomToday(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/classroom/attendance/today${query ? `?${query}` : ''}`, { method: 'GET' });
+  }
+
+  getClassroomSummary(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/classroom/attendance/summary${query ? `?${query}` : ''}`, { method: 'GET' });
+  }
+
+  async downloadClassroomExcel(branchId = '') {
+    const token = this.getToken();
+    const params = { token };
+    if (branchId) params.branch_id = branchId;
+    const query = new URLSearchParams(params).toString();
+    const blob = await this.request(`/classroom/export-excel?${query}`, { method: 'GET', isBlob: true });
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = 'Classroom_Subject_Attendance.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(downloadUrl);
+  }
 }
 
 export const api = new ApiService();

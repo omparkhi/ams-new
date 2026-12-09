@@ -10,4 +10,5 @@ from . import company
 from . import payroll
 from . import branches
 from . import member
+from . import classroom
 

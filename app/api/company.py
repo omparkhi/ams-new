@@ -1,6 +1,6 @@
 import re
 from flask import request, jsonify
-from app.utils.db_utils import get_db_connection
+from app.utils.db_utils import get_db_connection, normalize_attendance_mode, resolve_attendance_mode
 from app.utils.geo_utils import extract_client_ip
 from .auth import token_required
 from . import api_bp
@@ -37,6 +37,12 @@ def get_company_settings(current_user):
         data = dict(row)
         if 'Password' in data:
             del data['Password']
+
+        data['attendance_mode'] = resolve_attendance_mode(
+            cursor,
+            data.get('Attendance Mode'),
+            data.get('Parent Company ID')
+        )
 
         # Include client's current IP for quick 1-click whitelist button
         data['current_detected_ip'] = extract_client_ip(request)
@@ -173,10 +179,11 @@ def update_company_settings(current_user):
         updates.append('"IP Verification Enabled" = ?')
         params.append(val)
 
-    # Handle Account Type, Role, and Organization Type
+    # Handle Account Type, Role, Organization Type, and Attendance Mode
     account_type = data.get('account_type', '').strip().lower()
     role = data.get('role', '').strip().lower()
     organization_type = data.get('organization_type', '').strip().lower()
+    raw_attendance_mode = data.get('attendance_mode')
 
     if account_type:
         updates.append('"Account Type" = ?')
@@ -187,6 +194,9 @@ def update_company_settings(current_user):
     if organization_type:
         updates.append('"Organization Type" = ?')
         params.append(organization_type)
+    if raw_attendance_mode is not None and str(raw_attendance_mode).strip() != '':
+        updates.append('"Attendance Mode" = ?')
+        params.append(normalize_attendance_mode(raw_attendance_mode))
 
     if 'is_first_login' in data and data.get('is_first_login') is not None:
         val = 1 if data.get('is_first_login') in [True, 1, '1', 'true', 'True'] else 0

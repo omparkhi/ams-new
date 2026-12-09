@@ -7,7 +7,7 @@ from openpyxl import Workbook
 from openpyxl.styles import PatternFill, Font, Alignment
 from openpyxl.utils import get_column_letter
 
-from app.utils.db_utils import get_db_connection
+from app.utils.db_utils import get_db_connection, resolve_attendance_mode
 from app.utils.attendance_utils import (
     read_attendance_from_db,
     calculate_working_days,
@@ -56,6 +56,7 @@ def get_member_dashboard(current_user):
         'branch_name': current_user.get('branch_name', ''),
         'slug': current_user.get('slug', ''),
         'organization_type': current_user.get('organization_type', 'corporate'),
+        'attendance_mode': current_user.get('attendance_mode', 'daily_shift'),
         'check_in_time': '09:00 AM',
         'check_out_time': '06:00 PM',
         'required_hours': '8.0',
@@ -64,6 +65,7 @@ def get_member_dashboard(current_user):
         'ip_verification_enabled': False
     }
     member_email = current_user.get('email', '')
+    classroom_payload = None
 
     conn = get_db_connection()
     if conn:
@@ -71,7 +73,7 @@ def get_member_dashboard(current_user):
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT "Company Name", "Branch Name", "Slug",
-                       "Organization Type", "Parent Company ID",
+                       "Organization Type", "Parent Company ID", "Attendance Mode",
                        "Check In Time", "Check Out Time", "Required Hours",
                        "Leaves Per Month", "Geofence Enabled", "IP Verification Enabled"
                 FROM Companies WHERE "Company ID" = ?
@@ -83,11 +85,17 @@ def get_member_dashboard(current_user):
                     crow.get('Organization Type'),
                     crow.get('Parent Company ID')
                 )
+                resolved_att_mode = resolve_attendance_mode(
+                    cursor,
+                    crow.get('Attendance Mode'),
+                    crow.get('Parent Company ID')
+                )
                 company_meta.update({
                     'company_name': crow['Company Name'] or company_meta['company_name'],
                     'branch_name': crow['Branch Name'] or '',
                     'slug': crow['Slug'] or company_meta['slug'],
                     'organization_type': resolved_org_type,
+                    'attendance_mode': resolved_att_mode,
                     'check_in_time': format_time_ist(crow['Check In Time'] or '09:00:00', include_seconds=False),
                     'check_out_time': format_time_ist(crow['Check Out Time'] or '18:00:00', include_seconds=False),
                     'required_hours': crow['Required Hours'] or '8.0',
@@ -95,6 +103,97 @@ def get_member_dashboard(current_user):
                     'geofence_enabled': bool(crow['Geofence Enabled']),
                     'ip_verification_enabled': bool(crow['IP Verification Enabled'])
                 })
+
+            if company_meta['attendance_mode'] == 'classroom':
+                cursor.execute(
+                    'SELECT id, subject_id, subject_name, date, started_at, is_active FROM LectureSessions WHERE company_id = ? AND is_active = 1 ORDER BY id DESC LIMIT 1',
+                    (company_id,)
+                )
+                act_row = cursor.fetchone()
+                active_lecture = None
+                already_marked_active = False
+                if act_row:
+                    active_lecture = dict(act_row)
+                    active_lecture['started_at_formatted'] = format_time_ist(act_row['started_at'], include_seconds=False)
+                    cursor.execute(
+                        'SELECT marked_at FROM LectureAttendance WHERE session_id = ? AND user_name = ?',
+                        (act_row['id'], user_name)
+                    )
+                    m_hit = cursor.fetchone()
+                    if m_hit:
+                        already_marked_active = True
+                        active_lecture['marked_at'] = format_time_ist(m_hit['marked_at'], include_seconds=False)
+
+                cursor.execute('SELECT id, name, code, faculty_name FROM Subjects WHERE company_id = ? ORDER BY id ASC', (company_id,))
+                subj_list = [dict(r) for r in cursor.fetchall()]
+
+                cursor.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureSessions WHERE company_id = ? GROUP BY subject_name', (company_id,))
+                tot_map = {r['subject_name']: int(r['cnt'] or 0) for r in cursor.fetchall()}
+
+                cursor.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureAttendance WHERE company_id = ? AND user_name = ? GROUP BY subject_name', (company_id, user_name))
+                att_map = {r['subject_name']: int(r['cnt'] or 0) for r in cursor.fetchall()}
+
+                subject_stats = []
+                seen_subjs = set()
+                sum_att = 0
+                sum_tot = 0
+                for s in subj_list:
+                    sname = s['name']
+                    seen_subjs.add(sname)
+                    t = tot_map.get(sname, 0)
+                    a = att_map.get(sname, 0)
+                    sum_att += a
+                    sum_tot += t
+                    subject_stats.append({
+                        'subject_name': sname,
+                        'code': s.get('code') or '',
+                        'faculty_name': s.get('faculty_name') or '',
+                        'attended': a,
+                        'total': t,
+                        'percentage': round((a / t) * 100, 1) if t > 0 else 0.0,
+                    })
+                for sname, t in tot_map.items():
+                    if sname not in seen_subjs:
+                        a = att_map.get(sname, 0)
+                        sum_att += a
+                        sum_tot += t
+                        subject_stats.append({
+                            'subject_name': sname,
+                            'code': '',
+                            'faculty_name': '',
+                            'attended': a,
+                            'total': t,
+                            'percentage': round((a / t) * 100, 1) if t > 0 else 0.0,
+                        })
+
+                overall_pct = round((sum_att / sum_tot) * 100, 1) if sum_tot > 0 else 0.0
+                cursor.execute(
+                    'SELECT id, session_id, subject_name, date, marked_at, status, location_status, punch_distance_meters FROM LectureAttendance WHERE company_id = ? AND user_name = ? ORDER BY id DESC LIMIT 60',
+                    (company_id, user_name)
+                )
+                lec_records = []
+                for lr in cursor.fetchall():
+                    lec_records.append({
+                        'id': lr['id'],
+                        'session_id': lr['session_id'],
+                        'subject_name': lr['subject_name'],
+                        'date': lr['date'],
+                        'marked_at': format_time_ist(lr['marked_at'], include_seconds=False),
+                        'status': lr['status'] or 'Present',
+                        'location_status': lr['location_status'] or 'Verified',
+                        'punch_distance_meters': lr['punch_distance_meters'],
+                    })
+
+                classroom_payload = {
+                    'active_lecture': active_lecture,
+                    'already_marked_active': already_marked_active,
+                    'subjects': subject_stats,
+                    'total_attended': sum_att,
+                    'total_conducted': sum_tot,
+                    'overall_pct': overall_pct,
+                    'below_75': bool(sum_tot > 0 and overall_pct < 75.0),
+                    'records': lec_records,
+                }
 
             cursor.execute(
                 'SELECT "Email" FROM Users WHERE "Company ID" = ? AND "User Name" = ?',
@@ -191,6 +290,7 @@ def get_member_dashboard(current_user):
             'effective_days': round(present_count + (0.5 * half_day_count), 1),
             'total_hours': round(total_hours_val, 2)
         },
+        'classroom': classroom_payload,
         'records': records
     }), 200
 
@@ -214,6 +314,86 @@ def export_member_excel(current_user):
         month = int(request.args.get('month', now.month))
     except ValueError:
         year, month = now.year, now.month
+
+    # Check if student belongs to Classroom (Subject-wise Lecture) mode
+    conn_mode = get_db_connection()
+    is_classroom_member = False
+    subj_rows = []
+    tot_map = {}
+    att_map = {}
+    lec_logs = []
+    if conn_mode:
+        try:
+            cur_m = conn_mode.cursor()
+            cur_m.execute('SELECT "Attendance Mode", "Parent Company ID" FROM Companies WHERE "Company ID" = ?', (company_id,))
+            c_row = cur_m.fetchone()
+            if c_row and resolve_attendance_mode(cur_m, c_row.get('Attendance Mode'), c_row.get('Parent Company ID')) == 'classroom':
+                is_classroom_member = True
+                cur_m.execute('SELECT name, code, faculty_name FROM Subjects WHERE company_id = ? ORDER BY id ASC', (company_id,))
+                subj_rows = [dict(r) for r in cur_m.fetchall()]
+                cur_m.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureSessions WHERE company_id = ? GROUP BY subject_name', (company_id,))
+                tot_map = {r['subject_name']: int(r['cnt'] or 0) for r in cur_m.fetchall()}
+                cur_m.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureAttendance WHERE company_id = ? AND user_name = ? GROUP BY subject_name', (company_id, user_name))
+                att_map = {r['subject_name']: int(r['cnt'] or 0) for r in cur_m.fetchall()}
+                cur_m.execute('SELECT date, subject_name, marked_at, status, location_status FROM LectureAttendance WHERE company_id = ? AND user_name = ? ORDER BY id DESC', (company_id, user_name))
+                lec_logs = cur_m.fetchall()
+        finally:
+            conn_mode.close()
+
+    if is_classroom_member:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Subject Attendance"
+        header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+        header_font = Font(name="Arial", size=11, bold=True, color="FFFFFF")
+        ws.append(["Subject", "Code", "Faculty", "Lectures Attended", "Total Conducted", "Attendance %"])
+        for ci in range(1, 7):
+            c = ws.cell(row=1, column=ci)
+            c.fill = header_fill
+            c.font = header_font
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        seen_s = set()
+        sum_a, sum_t = 0, 0
+        for s in subj_rows:
+            sn = s['name']
+            seen_s.add(sn)
+            a, t = att_map.get(sn, 0), tot_map.get(sn, 0)
+            sum_a += a
+            sum_t += t
+            pct = round((a / t) * 100, 1) if t > 0 else 0.0
+            ws.append([sn, s.get('code') or '-', s.get('faculty_name') or '-', a, t, f"{pct}%"])
+        for sn, t in tot_map.items():
+            if sn not in seen_s:
+                a = att_map.get(sn, 0)
+                sum_a += a
+                sum_t += t
+                pct = round((a / t) * 100, 1) if t > 0 else 0.0
+                ws.append([sn, '-', '-', a, t, f"{pct}%"])
+        overall = round((sum_a / sum_t) * 100, 1) if sum_t > 0 else 0.0
+        ws.append(["OVERALL TOTAL", "", "", sum_a, sum_t, f"{overall}%"])
+
+        ws_log = wb.create_sheet(title="Lecture Log")
+        ws_log.append(["Date", "Subject", "Marked At", "Status", "Location"])
+        for ci in range(1, 6):
+            c = ws_log.cell(row=1, column=ci)
+            c.fill = header_fill
+            c.font = header_font
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        for lg in lec_logs:
+            ws_log.append([lg['date'], lg['subject_name'], format_time_ist(lg['marked_at'], include_seconds=False), lg['status'], lg['location_status']])
+        for s_sheet in (ws, ws_log):
+            for col in s_sheet.columns:
+                max_len = max((len(str(cell.value or '')) for cell in col), default=10)
+                s_sheet.column_dimensions[get_column_letter(col[0].column)].width = max(max_len + 4, 12)
+        out = io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        return send_file(
+            out,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=f"Subject_Attendance_{user_name.replace(' ', '_')}.xlsx"
+        )
 
     working_days = calculate_working_days(year, month)
     all_attendance = read_attendance_from_db(company_id)

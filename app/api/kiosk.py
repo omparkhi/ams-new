@@ -13,7 +13,7 @@ except ImportError:
     face_recognition = None
 
 from app.utils.face_utils import load_encodings, find_best_match, extract_face_embedding
-from app.utils.db_utils import get_db_connection
+from app.utils.db_utils import get_db_connection, resolve_attendance_mode
 from app.utils.geo_utils import calculate_haversine_distance, extract_client_ip, is_ip_matching
 from app.utils.attendance_utils import (
     read_attendance_from_db,
@@ -60,10 +60,15 @@ def kiosk_scan(current_user):
             try:
                 c_cursor = comp_conn.cursor()
                 c_cursor.execute(
-                    'SELECT "Latitude", "Longitude", "Geofence Radius", "Geofence Enabled", "Office IP", "IP Verification Enabled", "Organization Type", "Parent Company ID" FROM Companies WHERE "Company ID" = ?',
+                    'SELECT "Latitude", "Longitude", "Geofence Radius", "Geofence Enabled", "Office IP", "IP Verification Enabled", "Organization Type", "Parent Company ID", "Attendance Mode" FROM Companies WHERE "Company ID" = ?',
                     (company_id,)
                 )
                 c_cfg = c_cursor.fetchone()
+                attendance_mode = resolve_attendance_mode(
+                    c_cursor,
+                    c_cfg.get('Attendance Mode') if c_cfg else None,
+                    c_cfg.get('Parent Company ID') if c_cfg else None
+                )
                 if c_cfg and c_cfg.get('Parent Company ID') and (c_cfg.get('Organization Type') or '').lower() != 'college':
                     c_cursor.execute('SELECT "Organization Type" FROM Companies WHERE "Company ID" = ?', (c_cfg.get('Parent Company ID'),))
                     p_row = c_cursor.fetchone()
@@ -71,6 +76,8 @@ def kiosk_scan(current_user):
                         c_cfg['Organization Type'] = p_row.get('Organization Type')
             finally:
                 comp_conn.close()
+        else:
+            attendance_mode = 'daily_shift'
 
         is_college = bool(c_cfg and str(c_cfg.get('Organization Type') or '').strip().lower() == 'college')
         geofence_enabled = c_cfg.get('geofence_enabled') if c_cfg else 0
@@ -195,17 +202,94 @@ def kiosk_scan(current_user):
                     'error': f'Identity mismatch: Face matched "{matched_name}", but you are logged in as "{logged_member}". Proxy attendance is not permitted.'
                 }), 403
 
-        # 4. Process Attendance Check-In / Check-Out
+        # 4. Process Attendance (Classroom Subject Lecture Mode vs Daily Shift Mode)
         now = get_ist_now()
         today = now.strftime('%d/%m/%Y')
         time_str = now.strftime('%H:%M:%S')
 
-        attendance = read_attendance_from_db(company_id)
-        today_records = [r for r in attendance if r[0] == matched_name and r[1] == today]
-
         os.makedirs(TEMP_CHECKIN_IMAGES_DIR, exist_ok=True)
         snapshot_filename = f"{company_id}_{matched_name}_{today.replace('/', '-')}.jpg"
         snapshot_path = os.path.join(TEMP_CHECKIN_IMAGES_DIR, snapshot_filename)
+
+        if attendance_mode == 'classroom':
+            requested_session_id = data.get('session_id')
+            lec_conn = get_db_connection()
+            if not lec_conn:
+                return jsonify({'error': 'Database error.'}), 500
+            try:
+                lec_cur = lec_conn.cursor()
+                sess_row = None
+                if requested_session_id:
+                    lec_cur.execute(
+                        'SELECT id, company_id, subject_id, subject_name, date, started_at, is_active FROM LectureSessions WHERE id = ? AND company_id = ?',
+                        (int(requested_session_id), company_id)
+                    )
+                    sess_row = lec_cur.fetchone()
+                if not sess_row:
+                    lec_cur.execute(
+                        'SELECT id, company_id, subject_id, subject_name, date, started_at, is_active FROM LectureSessions WHERE company_id = ? AND is_active = 1 ORDER BY id DESC LIMIT 1',
+                        (company_id,)
+                    )
+                    sess_row = lec_cur.fetchone()
+
+                if not sess_row:
+                    return jsonify({
+                        'status': 'no_active_lecture',
+                        'error': 'No active lecture right now. Ask your faculty to start a subject lecture.'
+                    }), 400
+
+                lec_cur.execute(
+                    'SELECT id, marked_at FROM LectureAttendance WHERE session_id = ? AND user_name = ?',
+                    (sess_row['id'], matched_name)
+                )
+                existing = lec_cur.fetchone()
+                if existing:
+                    return jsonify({
+                        'status': 'already_marked_lecture',
+                        'name': matched_name,
+                        'subject_name': sess_row['subject_name'],
+                        'session_id': sess_row['id'],
+                        'marked_at': format_time_ist(existing['marked_at'], include_seconds=False),
+                        'message': f"Already marked Present for {sess_row['subject_name']} at {format_time_ist(existing['marked_at'], include_seconds=False)}."
+                    }), 200
+
+                lec_cur.execute("""
+                    INSERT INTO LectureAttendance (
+                        session_id, company_id, subject_id, subject_name, user_name,
+                        date, marked_at, status, punch_latitude, punch_longitude,
+                        punch_distance_meters, punch_ip, location_status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Present', ?, ?, ?, ?, ?)
+                """, (
+                    sess_row['id'], company_id, sess_row['subject_id'], sess_row['subject_name'],
+                    matched_name, today, time_str, emp_lat, emp_lon, distance_meters,
+                    client_ip, location_status
+                ))
+                lec_conn.commit()
+            except Exception as e_lec:
+                lec_conn.rollback()
+                logger.error(f"Error recording lecture attendance: {e_lec}")
+                return jsonify({'status': 'error', 'message': 'Failed to mark lecture attendance.'}), 500
+            finally:
+                lec_conn.close()
+
+            try:
+                pil_image.save(snapshot_path)
+            except Exception as e_snap:
+                logger.warning(f"Could not save lecture snapshot: {e_snap}")
+
+            return jsonify({
+                'status': 'lecture_marked_success',
+                'name': matched_name,
+                'subject_name': sess_row['subject_name'],
+                'session_id': sess_row['id'],
+                'marked_at': format_time_ist(time_str),
+                'day_status': 'Present',
+                'location_status': location_status,
+                'message': f"Marked Present for {sess_row['subject_name']} at {format_time_ist(time_str)}!"
+            }), 200
+
+        attendance = read_attendance_from_db(company_id)
+        today_records = [r for r in attendance if r[0] == matched_name and r[1] == today]
 
         def save_location_audit(student_name):
             try:
@@ -320,7 +404,7 @@ def get_kiosk_org_info(slug):
         from .auth import _resolve_org_type
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT "Company ID", "Company Name", "Branch Name", "Slug", "Organization Type", "Parent Company ID", "Check In Time", "Check Out Time", "Required Hours" '
+            'SELECT "Company ID", "Company Name", "Branch Name", "Slug", "Organization Type", "Parent Company ID", "Attendance Mode", "Check In Time", "Check Out Time", "Required Hours" '
             'FROM Companies WHERE LOWER("Slug") = LOWER(?) OR LOWER("Company ID") = LOWER(?) LIMIT 1',
             (clean_slug, clean_slug)
         )
@@ -329,6 +413,7 @@ def get_kiosk_org_info(slug):
             return jsonify({'error': f'Organization "{slug}" not found. Please verify the URL.'}), 404
 
         org_type = _resolve_org_type(cursor, row.get('Organization Type'), row.get('Parent Company ID'))
+        att_mode = resolve_attendance_mode(cursor, row.get('Attendance Mode'), row.get('Parent Company ID'))
 
         return jsonify({
             'success': True,
@@ -337,6 +422,7 @@ def get_kiosk_org_info(slug):
             'branch_name': row['Branch Name'] or '',
             'slug': row['Slug'] or clean_slug,
             'organization_type': org_type,
+            'attendance_mode': att_mode,
             'check_in_time': format_time_ist(row['Check In Time'] or '09:00:00', include_seconds=False),
             'check_out_time': format_time_ist(row['Check Out Time'] or '18:00:00', include_seconds=False),
             'required_hours': row['Required Hours'] or '8.0'

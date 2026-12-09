@@ -7,7 +7,7 @@ import datetime
 from functools import wraps
 from flask import request, jsonify, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
-from app.utils.db_utils import get_db_connection, fetch_user_by_username
+from app.utils.db_utils import get_db_connection, fetch_user_by_username, resolve_attendance_mode
 from app.utils.email_utils import (
     VALID_OTP_PURPOSES,
     OTP_RESEND_COOLDOWN_SECONDS,
@@ -470,7 +470,7 @@ def login():
                 m_cursor.execute("""
                     SELECT u.*, c."Company Name", c."Branch Name", c."Slug",
                            c."Check In Time", c."Check Out Time", c."Required Hours",
-                           c."Organization Type", c."Parent Company ID"
+                           c."Organization Type", c."Parent Company ID", c."Attendance Mode"
                     FROM Users u
                     JOIN Companies c ON c."Company ID" = u."Company ID"
                     WHERE (LOWER(TRIM(COALESCE(u."Email", ''))) = LOWER(?) OR LOWER(TRIM(u."User Name")) = LOWER(?))
@@ -501,6 +501,11 @@ def login():
                         matched_member.get('Organization Type'),
                         matched_member.get('Parent Company ID')
                     )
+                    m_att_mode = resolve_attendance_mode(
+                        m_cursor,
+                        matched_member.get('Attendance Mode'),
+                        matched_member.get('Parent Company ID')
+                    )
                     encs = load_encodings(m_comp_id)
                     has_bio = m_name in encs and len(encs.get(m_name, [])) > 0
 
@@ -513,6 +518,7 @@ def login():
                         'email': m_email,
                         'role': 'member',
                         'organization_type': m_org_type,
+                        'attendance_mode': m_att_mode,
                         'slug': m_slug
                     })
                     return jsonify({
@@ -527,6 +533,7 @@ def login():
                             'email': m_email,
                             'role': 'member',
                             'organization_type': m_org_type,
+                            'attendance_mode': m_att_mode,
                             'slug': m_slug,
                             'has_biometrics': has_bio,
                             'is_first_login': False
@@ -569,17 +576,22 @@ def login():
     db_account_type = user_data.get('Account Type') or ('multi_branch' if db_role == 'master_admin' else 'single')
     db_org_type = user_data.get('Organization Type') or 'corporate'
     db_parent_id = user_data.get('Parent Company ID')
-    if db_parent_id and db_org_type != 'college':
+    db_att_mode = user_data.get('Attendance Mode') or 'daily_shift'
+    if db_parent_id:
         p_conn = get_db_connection()
         if p_conn:
             try:
                 p_cur = p_conn.cursor()
-                p_cur.execute('SELECT "Organization Type" FROM Companies WHERE "Company ID" = ?', (db_parent_id,))
+                p_cur.execute('SELECT "Organization Type", "Attendance Mode" FROM Companies WHERE "Company ID" = ?', (db_parent_id,))
                 p_row = p_cur.fetchone()
-                if p_row and p_row.get('Organization Type'):
-                    db_org_type = p_row.get('Organization Type')
+                if p_row:
+                    if db_org_type != 'college' and p_row.get('Organization Type'):
+                        db_org_type = p_row.get('Organization Type')
+                    if db_att_mode != 'classroom' and p_row.get('Attendance Mode'):
+                        db_att_mode = p_row.get('Attendance Mode')
             finally:
                 p_conn.close()
+    db_att_mode = 'classroom' if str(db_att_mode).strip().lower() == 'classroom' else 'daily_shift'
     db_branch_name = user_data.get('Branch Name') or ''
     is_first_login = bool(user_data.get('Is First Login') == 1)
 
@@ -590,6 +602,7 @@ def login():
         'role': db_role,
         'account_type': db_account_type,
         'organization_type': db_org_type,
+        'attendance_mode': db_att_mode,
         'parent_company_id': db_parent_id,
         'branch_name': db_branch_name,
         'slug': slug
@@ -605,6 +618,7 @@ def login():
             'role': db_role,
             'account_type': db_account_type,
             'organization_type': db_org_type,
+            'attendance_mode': db_att_mode,
             'parent_company_id': db_parent_id,
             'branch_name': db_branch_name,
             'is_first_login': is_first_login,
@@ -638,6 +652,7 @@ def get_current_user(current_user):
         member_data = {}
         comp_data = {}
         member_org_type = current_user.get('organization_type', 'corporate')
+        member_att_mode = current_user.get('attendance_mode', 'daily_shift')
         if conn:
             try:
                 cursor = conn.cursor()
@@ -646,7 +661,7 @@ def get_current_user(current_user):
                            c."Company Name", c."Branch Name", c."Slug",
                            c."Check In Time", c."Check Out Time", c."Required Hours",
                            c."Geofence Enabled", c."IP Verification Enabled",
-                           c."Organization Type", c."Parent Company ID"
+                           c."Organization Type", c."Parent Company ID", c."Attendance Mode"
                     FROM Users u
                     JOIN Companies c ON c."Company ID" = u."Company ID"
                     WHERE u."Company ID" = ? AND u."User Name" = ?
@@ -657,6 +672,11 @@ def get_current_user(current_user):
                     member_org_type = _resolve_org_type(
                         cursor,
                         member_data.get('Organization Type'),
+                        member_data.get('Parent Company ID')
+                    )
+                    member_att_mode = resolve_attendance_mode(
+                        cursor,
+                        member_data.get('Attendance Mode'),
                         member_data.get('Parent Company ID')
                     )
             finally:
@@ -672,6 +692,7 @@ def get_current_user(current_user):
             'email': member_data.get('Email') or current_user.get('email', ''),
             'role': 'member',
             'organization_type': member_org_type,
+            'attendance_mode': member_att_mode,
             'company_id': company_id,
             'company_name': member_data.get('Company Name') or current_user.get('company_name', ''),
             'branch_name': member_data.get('Branch Name') or current_user.get('branch_name', ''),
@@ -686,6 +707,7 @@ def get_current_user(current_user):
     db_role = role
     db_account_type = current_user.get('account_type', 'single')
     db_org_type = current_user.get('organization_type', 'corporate')
+    db_att_mode = current_user.get('attendance_mode', 'daily_shift')
     db_parent_id = current_user.get('parent_company_id')
     db_branch_name = current_user.get('branch_name', '')
     db_company_name = current_user.get('company_name', '')
@@ -712,6 +734,7 @@ def get_current_user(current_user):
                     p_row = cursor.fetchone()
                     if p_row and p_row.get('Organization Type'):
                         db_org_type = p_row.get('Organization Type')
+                db_att_mode = resolve_attendance_mode(cursor, company_info.get('Attendance Mode'), db_parent_id)
                 db_branch_name = company_info.get('Branch Name') or db_branch_name
                 db_company_name = company_info.get('Company Name') or db_company_name
                 db_username = company_info.get('Username') or db_username
@@ -726,6 +749,7 @@ def get_current_user(current_user):
         'role': db_role,
         'account_type': db_account_type,
         'organization_type': db_org_type,
+        'attendance_mode': db_att_mode,
         'parent_company_id': db_parent_id,
         'branch_name': db_branch_name,
         'is_first_login': is_first_login,
@@ -887,6 +911,11 @@ def member_register():
             comp.get('Organization Type'),
             comp.get('Parent Company ID')
         )
+        member_att_mode = resolve_attendance_mode(
+            cursor,
+            comp.get('Attendance Mode'),
+            comp.get('Parent Company ID')
+        )
         table_name = company_id.replace(' ', '_')
 
         from app.utils.face_utils import extract_face_embedding, load_encodings, save_encodings, check_duplicate_face
@@ -979,6 +1008,7 @@ def member_register():
             'email': email,
             'role': 'member',
             'organization_type': member_org_type,
+            'attendance_mode': member_att_mode,
             'slug': slug
         })
 
@@ -996,6 +1026,7 @@ def member_register():
                 'email_verified': True,
                 'role': 'member',
                 'organization_type': member_org_type,
+                'attendance_mode': member_att_mode,
                 'slug': slug,
                 'has_biometrics': True,
                 'is_first_login': False

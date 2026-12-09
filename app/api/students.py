@@ -280,6 +280,7 @@ def delete_student(current_user, name):
             cursor.execute(f'DELETE FROM "{table_name}" WHERE Name = ?', (name,))
             cursor.execute('DELETE FROM Leaves WHERE "Company ID" = ? AND "User Name" = ?', (company_id, name))
             cursor.execute('DELETE FROM AttendanceRecords WHERE company_id = ? AND user_name = ?', (company_id, name))
+            cursor.execute('DELETE FROM LectureAttendance WHERE company_id = ? AND user_name = ?', (company_id, name))
             cursor.execute('DELETE FROM SalaryStructures WHERE company_id = ? AND user_name = ?', (company_id, name))
             cursor.execute('DELETE FROM FaceEmbeddings WHERE company_id = ? AND user_name = ?', (company_id, name))
             conn.commit()
