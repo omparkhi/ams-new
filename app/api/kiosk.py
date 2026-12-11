@@ -194,9 +194,14 @@ def kiosk_scan(current_user):
             }), 200
 
         # If a logged-in member is marking attendance from their personal portal, verify it's their own face
+        # Exception: isolated DEMO_COLLEGE_01 demo_student account can test-scan any face enrolled in the demo class
         if current_user.get('role') == 'member':
             logged_member = (current_user.get('user_name') or current_user.get('username') or '').strip()
-            if matched_name.lower() != logged_member.lower():
+            is_demo_sandbox_student = (
+                str(company_id or '').startswith('DEMO_COLLEGE_01')
+                and logged_member.lower() == 'demo_student'
+            )
+            if not is_demo_sandbox_student and matched_name.lower() != logged_member.lower():
                 return jsonify({
                     'status': 'identity_mismatch',
                     'error': f'Identity mismatch: Face matched "{matched_name}", but you are logged in as "{logged_member}". Proxy attendance is not permitted.'
