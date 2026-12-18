@@ -87,6 +87,37 @@ export const ShiftSettingsIcon = ({ size = 20, className = '', style = {} }) => 
   </svg>
 );
 
+// 8. Department Sub-Nav Icon: Clean folder outline
+export const DepartmentFolderIcon = ({ size = 15, className = '', style = {} }) => (
+  <svg width={size} height={size} {...SHARED_SVG_PROPS} className={className} style={{ flexShrink: 0, ...style }}>
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+  </svg>
+);
+
+// 9. Year / Class Sub-Nav Icon: Sleek graduation cap outline
+export const ClassYearIcon = ({ size = 14, className = '', style = {} }) => (
+  <svg width={size} height={size} {...SHARED_SVG_PROPS} className={className} style={{ flexShrink: 0, ...style }}>
+    <path d="M22 10L12 5 2 10l10 5 10-5z" />
+    <path d="M6 12v4.5c0 1.6 2.7 3 6 3s6-1.4 6-3V12" />
+  </svg>
+);
+
+// 10. Clean Back Arrow Icon (line-art matching 1.6 stroke weight)
+export const BackArrowIcon = ({ size = 16, className = '', style = {} }) => (
+  <svg width={size} height={size} {...SHARED_SVG_PROPS} className={className} style={{ flexShrink: 0, ...style }}>
+    <path d="M19 12H5" />
+    <path d="M12 19l-7-7 7-7" />
+  </svg>
+);
+
+// 11. Approvals / Shield Check Icon (line-art matching 1.6 stroke weight)
+export const ApprovalCheckIcon = ({ size = 20, className = '', style = {} }) => (
+  <svg width={size} height={size} {...SHARED_SVG_PROPS} className={className} style={{ flexShrink: 0, ...style }}>
+    <path d="M12 3l7 3v5c0 4.5-3 8.4-7 10-4-1.6-7-5.5-7-10V6l7-3z" />
+    <polyline points="9 12 11.2 14.2 15.5 9.8" />
+  </svg>
+);
+
 export default {
   DashboardHouseIcon,
   MultiBranchHubIcon,
@@ -94,5 +125,9 @@ export default {
   ScanViewfinderIcon,
   StudentAvatarIcon,
   PayrollWalletIcon,
-  ShiftSettingsIcon
+  ShiftSettingsIcon,
+  DepartmentFolderIcon,
+  ClassYearIcon,
+  BackArrowIcon,
+  ApprovalCheckIcon
 };

@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
-import EmailOtpVerification from './EmailOtpVerification';
 import PrivacyConsentCheckbox from './PrivacyConsentCheckbox';
 
 function EyeToggleButton({ visible, onToggle }) {
@@ -45,10 +44,8 @@ export default function MemberAuthCard({
   const { login, setSessionFromResponse } = useAuth();
 
   const [authTab, setAuthTab] = useState('signup'); // 'signup' | 'signin'
-  const [memberStep, setMemberStep] = useState('form'); // 'form' | 'otp' | 'biometrics'
+  const [memberStep, setMemberStep] = useState('form'); // 'form' | 'biometrics'
   const [verifiedOrg, setVerifiedOrg] = useState(kioskOrg);
-  const [otpVerificationToken, setOtpVerificationToken] = useState('');
-  const [otpCooldown, setOtpCooldown] = useState(45);
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState('');
 
@@ -166,14 +163,7 @@ export default function MemberAuthCard({
         kiosk_pin: memberData.kiosk_pin.trim()
       });
       setVerifiedOrg(res);
-      const otpRes = await api.sendEmailOtp({
-        email: emailTrimmed,
-        purpose: 'member_signup',
-        name: memberData.full_name.trim()
-      });
-      setOtpCooldown(otpRes?.resend_cooldown || 45);
-      setOtpVerificationToken('');
-      setMemberStep('otp');
+      setMemberStep('biometrics');
     } catch (err) {
       reportError(err.message || 'Invalid Kiosk Link or PIN. Please check details shared by your admin.');
     } finally {
@@ -217,7 +207,6 @@ export default function MemberAuthCard({
         password: memberData.password,
         kiosk_link: effectiveKioskLink,
         kiosk_pin: memberData.kiosk_pin.trim(),
-        otp_verification_token: otpVerificationToken,
         consent_accepted: memberConsentAccepted,
         images: frames
       });
@@ -336,6 +325,15 @@ export default function MemberAuthCard({
               />
               <EyeToggleButton visible={showLoginPass} onToggle={() => setShowLoginPass(!showLoginPass)} />
             </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px', marginTop: '-6px' }}>
+            <Link
+              to="/login?mode=forgot"
+              style={{ fontSize: '0.8rem', fontWeight: 500, color: 'rgba(255,255,255,0.9)', textDecoration: 'underline' }}
+            >
+              Forgot password?
+            </Link>
           </div>
 
           <button type="submit" disabled={submitting} className="signup-submit-btn">
@@ -509,24 +507,9 @@ export default function MemberAuthCard({
           />
 
           <button type="submit" disabled={submitting} className="signup-submit-btn">
-            {submitting ? 'Sending Verification Code...' : 'Verify Email & Continue →'}
+            {submitting ? 'Verifying Kiosk Access...' : 'Verify Kiosk PIN & Continue →'}
           </button>
         </form>
-      ) : memberStep === 'otp' ? (
-        <EmailOtpVerification
-          email={memberData.email.trim()}
-          purpose="member_signup"
-          recipientName={memberData.full_name.trim()}
-          submitLabel="Verify Email & Continue to Face Setup →"
-          initialCooldown={otpCooldown}
-          onVerified={(token) => {
-            setOtpVerificationToken(token);
-            setMemberStep('biometrics');
-          }}
-          onEditEmail={() => { setMemberStep('form'); reportError(''); }}
-          onError={reportError}
-          variant="glass"
-        />
       ) : (
         <div>
           <p style={{ fontSize: '0.84rem', color: 'rgba(255,255,255,0.9)', margin: '0 0 10px 0' }}>

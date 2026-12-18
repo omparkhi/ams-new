@@ -8,6 +8,7 @@ export default function SidebarProfileMenu({
   name,
   email,
   avatarUrl = '',
+  onChangePassword,
   onLogout
 }) {
   const [open, setOpen] = useState(false);
@@ -34,6 +35,28 @@ export default function SidebarProfileMenu({
     <div className="sp-menu-wrap" ref={wrapRef}>
       {open && (
         <div className="sp-popover" role="menu">
+          {onChangePassword && (
+            <>
+              <button
+                type="button"
+                className="sp-popover-logout"
+                style={{ color: '#334155' }}
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onChangePassword();
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                <span>Change Password</span>
+              </button>
+              <div className="sp-popover-divider" />
+            </>
+          )}
+
           <button
             type="button"
             className="sp-popover-logout"

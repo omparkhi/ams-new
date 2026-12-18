@@ -261,7 +261,15 @@ def init_db_schema():
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Consent At" TIMESTAMP DEFAULT NULL;
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Privacy Policy Version" VARCHAR(30) DEFAULT '';
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Attendance Mode" VARCHAR(30) DEFAULT 'daily_shift';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Min Attendance Pct" INTEGER DEFAULT 75;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Eligibility Mode" VARCHAR(30) DEFAULT 'individual';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Default Buffer Minutes" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Department ID" INTEGER DEFAULT NULL;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Academic Year" VARCHAR(50) DEFAULT '';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Section" VARCHAR(30) DEFAULT '';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Credential Active" INTEGER DEFAULT 1;
             CREATE INDEX IF NOT EXISTS idx_comp_parent ON Companies("Parent Company ID");
+            CREATE INDEX IF NOT EXISTS idx_comp_dept ON Companies("Department ID");
         """)
         cursor.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_email_unique
@@ -436,7 +444,19 @@ def init_db_schema():
             );
         """)
 
-        # 9. College Classroom Mode Tables (Subjects, LectureSessions, LectureAttendance)
+        # 9. College Classroom Mode Tables (Departments, Subjects, LectureSessions, ClassroomLocations, LectureAttendance)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS Departments (
+                id SERIAL PRIMARY KEY,
+                master_company_id VARCHAR(100) NOT NULL REFERENCES Companies("Company ID") ON DELETE CASCADE,
+                name VARCHAR(255) NOT NULL,
+                code VARCHAR(50) DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(master_company_id, name)
+            );
+            CREATE INDEX IF NOT EXISTS idx_dept_master ON Departments(master_company_id);
+        """)
+
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS Subjects (
                 id SERIAL PRIMARY KEY,
@@ -462,7 +482,26 @@ def init_db_schema():
                 is_active INTEGER DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
+            ALTER TABLE LectureSessions ADD COLUMN IF NOT EXISTS ended_at VARCHAR(20) DEFAULT '';
+            ALTER TABLE LectureSessions ADD COLUMN IF NOT EXISTS location_id INTEGER DEFAULT NULL;
+            ALTER TABLE LectureSessions ADD COLUMN IF NOT EXISTS location_name VARCHAR(150) DEFAULT '';
+            ALTER TABLE LectureSessions ADD COLUMN IF NOT EXISTS buffer_minutes INTEGER DEFAULT 0;
+            ALTER TABLE LectureSessions ADD COLUMN IF NOT EXISTS buffer_expires_at VARCHAR(40) DEFAULT '';
             CREATE INDEX IF NOT EXISTS idx_lecture_sess_comp_date ON LectureSessions(company_id, date, is_active);
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ClassroomLocations (
+                id SERIAL PRIMARY KEY,
+                company_id VARCHAR(100) NOT NULL REFERENCES Companies("Company ID") ON DELETE CASCADE,
+                name VARCHAR(150) NOT NULL,
+                latitude NUMERIC(10, 7) NOT NULL,
+                longitude NUMERIC(10, 7) NOT NULL,
+                radius INTEGER DEFAULT 30,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(company_id, name)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cls_loc_comp ON ClassroomLocations(company_id);
         """)
 
         cursor.execute("""
@@ -485,8 +524,30 @@ def init_db_schema():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(session_id, user_name)
             );
+            ALTER TABLE LectureAttendance ADD COLUMN IF NOT EXISTS marked_by VARCHAR(150) DEFAULT '';
+            ALTER TABLE LectureAttendance ADD COLUMN IF NOT EXISTS adjustment_reason VARCHAR(255) DEFAULT '';
             CREATE INDEX IF NOT EXISTS idx_lec_att_comp_date ON LectureAttendance(company_id, date);
             CREATE INDEX IF NOT EXISTS idx_lec_att_comp_user ON LectureAttendance(company_id, user_name);
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS DeletionRequests (
+                id SERIAL PRIMARY KEY,
+                company_id VARCHAR(100) NOT NULL REFERENCES Companies("Company ID") ON DELETE CASCADE,
+                parent_company_id VARCHAR(100) NOT NULL,
+                target_type VARCHAR(40) NOT NULL DEFAULT 'student',
+                target_id VARCHAR(150) NOT NULL,
+                target_label VARCHAR(200) NOT NULL,
+                reason VARCHAR(255) DEFAULT '',
+                requested_by VARCHAR(150) NOT NULL,
+                status VARCHAR(30) NOT NULL DEFAULT 'pending',
+                reviewed_by VARCHAR(150) DEFAULT '',
+                review_note VARCHAR(255) DEFAULT '',
+                reviewed_at TIMESTAMP DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_del_req_parent_status ON DeletionRequests(parent_company_id, status);
+            CREATE INDEX IF NOT EXISTS idx_del_req_comp_status ON DeletionRequests(company_id, status);
         """)
 
         conn.commit()
@@ -541,6 +602,31 @@ def fetch_company_users(company_id):
         finally:
             conn.close()
     return []
+
+
+def resolve_scoped_company_id(cursor, current_user, requested_branch_id=''):
+    """
+    If a Master Admin provides requested_branch_id belonging to their organization,
+    returns (child_company_id, True). Otherwise validates authorization cleanly.
+    """
+    caller_cid = current_user.get('company_id')
+    req_bid = (requested_branch_id or '').strip()
+    if not req_bid or req_bid.lower() in ('all', 'hq') or req_bid == caller_cid:
+        return caller_cid, True
+    if current_user.get('parent_company_id'):
+        return caller_cid, False
+    role = (current_user.get('role') or '').lower()
+    acc_type = (current_user.get('account_type') or '').lower()
+    if role not in ('master_admin', 'super_admin', 'company_admin') and acc_type != 'multi_branch':
+        return caller_cid, False
+    cursor.execute(
+        'SELECT "Company ID" FROM Companies WHERE "Company ID" = ? AND "Parent Company ID" = ?',
+        (req_bid, caller_cid)
+    )
+    row = cursor.fetchone()
+    if not row:
+        return caller_cid, False
+    return row['Company ID'], True
 
 
 def delete_user_from_company(company_id, username):
@@ -873,3 +959,28 @@ def get_payslips_for_run(company_id, run_id):
         finally:
             conn.close()
     return []
+
+
+def resolve_scoped_company_id(cursor, current_user, requested_branch_id=''):
+    """
+    If a Master Admin provides requested_branch_id belonging to their organization,
+    returns (child_company_id, True). Otherwise validates authorization cleanly.
+    """
+    caller_cid = current_user.get('company_id')
+    req_bid = (requested_branch_id or '').strip()
+    if not req_bid or req_bid.lower() in ('all', 'hq') or req_bid == caller_cid:
+        return caller_cid, True
+    if current_user.get('parent_company_id'):
+        return caller_cid, False
+    role = (current_user.get('role') or '').lower()
+    acc_type = (current_user.get('account_type') or '').lower()
+    if role not in ('master_admin', 'super_admin', 'company_admin') and acc_type != 'multi_branch':
+        return caller_cid, False
+    cursor.execute(
+        'SELECT "Company ID" FROM Companies WHERE "Company ID" = ? AND "Parent Company ID" = ?',
+        (req_bid, caller_cid)
+    )
+    row = cursor.fetchone()
+    if not row:
+        return caller_cid, False
+    return row['Company ID'], True

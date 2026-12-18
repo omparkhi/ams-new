@@ -544,6 +544,11 @@ def login():
 
         return jsonify({'error': 'Invalid username or password.'}), 401
 
+    if user_data.get('Credential Active') == 0:
+        return jsonify({
+            'error': 'Login credentials for this class have not been activated yet. Ask your College Principal to issue your faculty login.'
+        }), 403
+
     stored_password = user_data['Password']
     company_id = user_data['Company ID']
     company_name = user_data['Company Name']
@@ -593,6 +598,21 @@ def login():
                 p_conn.close()
     db_att_mode = 'classroom' if str(db_att_mode).strip().lower() == 'classroom' else 'daily_shift'
     db_branch_name = user_data.get('Branch Name') or ''
+    db_dept_id = user_data.get('Department ID')
+    db_dept_name = ''
+    db_academic_year = user_data.get('Academic Year') or ''
+    db_section = user_data.get('Section') or ''
+    if db_dept_id:
+        d_conn = get_db_connection()
+        if d_conn:
+            try:
+                d_cur = d_conn.cursor()
+                d_cur.execute('SELECT name FROM Departments WHERE id = ?', (db_dept_id,))
+                d_row = d_cur.fetchone()
+                if d_row:
+                    db_dept_name = d_row.get('name') or ''
+            finally:
+                d_conn.close()
     is_first_login = bool(user_data.get('Is First Login') == 1)
 
     token = generate_token({
@@ -605,6 +625,10 @@ def login():
         'attendance_mode': db_att_mode,
         'parent_company_id': db_parent_id,
         'branch_name': db_branch_name,
+        'department_id': db_dept_id,
+        'department_name': db_dept_name,
+        'academic_year': db_academic_year,
+        'section': db_section,
         'slug': slug
     })
 
@@ -621,6 +645,11 @@ def login():
             'attendance_mode': db_att_mode,
             'parent_company_id': db_parent_id,
             'branch_name': db_branch_name,
+            'department_id': db_dept_id,
+            'department_name': db_dept_name,
+            'academic_year': db_academic_year,
+            'section': db_section,
+            'credential_active': bool(user_data.get('Credential Active', 1) != 0),
             'is_first_login': is_first_login,
             'email': user_data.get('Email', ''),
             'email_verified': bool(user_data.get('Email Verified') == 1),
@@ -714,6 +743,11 @@ def get_current_user(current_user):
     db_username = current_user.get('username', '')
     db_slug = current_user.get('slug', '')
     db_kiosk_pin = ''
+    db_dept_id = current_user.get('department_id')
+    db_dept_name = current_user.get('department_name', '')
+    db_academic_year = current_user.get('academic_year', '')
+    db_section = current_user.get('section', '')
+    db_cred_active = True
     is_first_login = False
 
     if conn:
@@ -740,6 +774,15 @@ def get_current_user(current_user):
                 db_username = company_info.get('Username') or db_username
                 db_slug = company_info.get('Slug') or db_slug
                 db_kiosk_pin = company_info.get('Kiosk PIN') or db_kiosk_pin
+                db_dept_id = company_info.get('Department ID')
+                db_academic_year = company_info.get('Academic Year') or ''
+                db_section = company_info.get('Section') or ''
+                db_cred_active = bool(company_info.get('Credential Active', 1) != 0)
+                if db_dept_id:
+                    cursor.execute('SELECT name FROM Departments WHERE id = ?', (db_dept_id,))
+                    drow = cursor.fetchone()
+                    if drow:
+                        db_dept_name = drow.get('name') or ''
                 is_first_login = bool(company_info.get('Is First Login') == 1)
         finally:
             conn.close()
@@ -752,6 +795,11 @@ def get_current_user(current_user):
         'attendance_mode': db_att_mode,
         'parent_company_id': db_parent_id,
         'branch_name': db_branch_name,
+        'department_id': db_dept_id,
+        'department_name': db_dept_name,
+        'academic_year': db_academic_year,
+        'section': db_section,
+        'credential_active': db_cred_active,
         'is_first_login': is_first_login,
         'email': company_info.get('Email', ''),
         'email_verified': bool(company_info.get('Email Verified') == 1),
@@ -885,9 +933,11 @@ def member_register():
     if not _is_consent_accepted(data):
         return jsonify({'error': 'Please accept the Privacy Policy (DPDP Act, 2023) before enrolling biometrics.'}), 400
 
-    token_ok, token_err = verify_otp_verified_token(otp_verification_token, email, 'member_signup')
-    if not token_ok:
-        return jsonify({'error': token_err}), 400
+    # Student / Kiosk PIN self-registration relies on Kiosk Link + Kiosk PIN + DPDP Consent + Face capture
+    # (no costly email OTP dispatch required for kiosk-PIN members).
+    email_verified_flag = 1 if (
+        otp_verification_token and verify_otp_verified_token(otp_verification_token, email, 'member_signup')[0]
+    ) else 0
 
     if not images or not isinstance(images, list):
         return jsonify({'error': 'Biometric camera frames are required to complete registration.'}), 400
@@ -960,16 +1010,16 @@ def member_register():
                 "Privacy Consent Accepted", "Privacy Consent At", "Privacy Policy Version",
                 "Password", "Role"
             )
-            VALUES (?, ?, ?, 1, 1, ?, ?, ?, 'member')
+            VALUES (?, ?, ?, ?, 1, ?, ?, ?, 'member')
             ON CONFLICT ("Company ID", "User Name") DO UPDATE SET
                 "Email" = excluded."Email",
-                "Email Verified" = 1,
+                "Email Verified" = excluded."Email Verified",
                 "Privacy Consent Accepted" = 1,
                 "Privacy Consent At" = excluded."Privacy Consent At",
                 "Privacy Policy Version" = excluded."Privacy Policy Version",
                 "Password" = excluded."Password",
                 "Role" = 'member'
-        """, (company_id, full_name, email, consent_at, PRIVACY_POLICY_VERSION, password_hash))
+        """, (company_id, full_name, email, email_verified_flag, consent_at, PRIVACY_POLICY_VERSION, password_hash))
 
         cursor.execute(f'SELECT 1 FROM "{table_name}" WHERE Name = ?', (full_name,))
         if not cursor.fetchone():
@@ -1023,7 +1073,7 @@ def member_register():
                 'username': full_name,
                 'user_name': full_name,
                 'email': email,
-                'email_verified': True,
+                'email_verified': bool(email_verified_flag),
                 'role': 'member',
                 'organization_type': member_org_type,
                 'attendance_mode': member_att_mode,
@@ -1036,6 +1086,308 @@ def member_register():
     except Exception as e:
         conn.rollback()
         return jsonify({'error': f'Failed to register member: {str(e)}'}), 500
+    finally:
+        conn.close()
+
+
+def _mask_email(email):
+    """Mask an email address for unauthenticated password-reset hints (e.g. jo***@college.edu)."""
+    if not email or '@' not in email:
+        return ''
+    local, domain = email.split('@', 1)
+    if len(local) <= 2:
+        masked_local = local[0] + '***'
+    else:
+        masked_local = local[:2] + '***'
+    return f"{masked_local}@{domain}"
+
+
+def _resolve_reset_account(cursor, identifier):
+    """
+    Resolve an account for password reset by Company Username, Company Email, or Member Email.
+    Returns dict {'table': 'Companies'|'Users', 'id': ..., 'email': ..., 'name': ...} or None.
+    """
+    clean_id = (identifier or '').strip()
+    if not clean_id:
+        return None
+
+    cursor.execute("""
+        SELECT "Company ID", "Company Name", "Branch Name", "Username", "Email"
+        FROM Companies
+        WHERE LOWER(TRIM(COALESCE("Username", ''))) = LOWER(?)
+           OR LOWER(TRIM(COALESCE("Email", ''))) = LOWER(?)
+        LIMIT 1
+    """, (clean_id, clean_id))
+    comp = cursor.fetchone()
+    if comp:
+        return {
+            'table': 'Companies',
+            'company_id': comp['Company ID'],
+            'email': (comp.get('Email') or '').strip(),
+            'name': comp.get('Branch Name') or comp.get('Company Name') or comp.get('Username') or 'Admin'
+        }
+
+    cursor.execute("""
+        SELECT id, "Company ID", "User Name", "Email"
+        FROM Users
+        WHERE LOWER(TRIM(COALESCE("Email", ''))) = LOWER(?)
+          AND COALESCE(TRIM("Email"), '') != ''
+        LIMIT 1
+    """, (clean_id,))
+    usr = cursor.fetchone()
+    if usr:
+        return {
+            'table': 'Users',
+            'user_id': usr['id'],
+            'company_id': usr['Company ID'],
+            'email': (usr.get('Email') or '').strip(),
+            'name': usr.get('User Name') or 'Member'
+        }
+
+    return None
+
+
+@api_bp.route('/auth/forgot-password/send-otp', methods=['POST'])
+def forgot_password_send_otp():
+    """
+    Dispatch a 6-digit password reset OTP to the account's registered email.
+    Accepts either an Email address or Admin/Classroom Username.
+    """
+    data = request.get_json(silent=True) or {}
+    identifier = (data.get('identifier') or data.get('email') or data.get('username') or '').strip()
+    if not identifier:
+        return jsonify({'error': 'Please enter your registered email or username.'}), 400
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection unavailable.'}), 500
+
+    try:
+        cursor = conn.cursor()
+        account = _resolve_reset_account(cursor, identifier)
+        if not account:
+            return jsonify({'error': 'No account found matching that email or username.'}), 404
+
+        target_email = account.get('email') or ''
+        if not target_email or not EMAIL_REGEX.match(target_email):
+            return jsonify({'error': 'No recovery email is linked to this account. Please ask your Administrator to update your email or reset it.'}), 400
+
+        # Cooldown check
+        cursor.execute("""
+            SELECT created_at FROM EmailOTPs
+            WHERE LOWER(email) = LOWER(?) AND purpose = 'password_reset'
+            ORDER BY created_at DESC LIMIT 1
+        """, (target_email,))
+        recent = cursor.fetchone()
+        if recent and recent.get('created_at'):
+            last_sent = recent['created_at']
+            if isinstance(last_sent, datetime.datetime):
+                elapsed = (datetime.datetime.utcnow() - last_sent.replace(tzinfo=None)).total_seconds()
+                if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+                    wait_secs = max(1, int(OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+                    return jsonify({
+                        'error': f'Please wait {wait_secs}s before requesting another reset code.',
+                        'retry_after': wait_secs
+                    }), 429
+
+        cursor.execute(
+            "UPDATE EmailOTPs SET consumed = 1 WHERE LOWER(email) = LOWER(?) AND purpose = 'password_reset' AND consumed = 0",
+            (target_email,)
+        )
+
+        otp_code = generate_otp_code()
+        otp_digest = hash_otp(target_email, 'password_reset', otp_code)
+        expiry_seconds = get_otp_expiry_seconds()
+        expires_at = datetime.datetime.utcnow() + datetime.timedelta(seconds=expiry_seconds)
+
+        cursor.execute("""
+            INSERT INTO EmailOTPs (email, purpose, otp_hash, attempts, consumed, expires_at, created_at)
+            VALUES (?, 'password_reset', ?, 0, 0, ?, ?)
+        """, (target_email.lower(), otp_digest, expires_at, datetime.datetime.utcnow()))
+
+        sent_ok, send_err = send_brevo_otp_email(
+            target_email,
+            otp_code,
+            purpose='password_reset',
+            recipient_name=account.get('name', '')
+        )
+        if not sent_ok:
+            conn.rollback()
+            return jsonify({'error': send_err}), 502
+
+        conn.commit()
+        return jsonify({
+            'success': True,
+            'email_hint': _mask_email(target_email),
+            'expires_in': expiry_seconds,
+            'resend_cooldown': OTP_RESEND_COOLDOWN_SECONDS,
+            'message': f"Password reset code sent to {_mask_email(target_email)}."
+        }), 200
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'error': f'Failed to send password reset code: {str(e)}'}), 500
+    finally:
+        conn.close()
+
+
+@api_bp.route('/auth/forgot-password/reset', methods=['POST'])
+def forgot_password_reset():
+    """
+    Verify 6-digit password reset OTP and update password cleanly for Companies or Users.
+    """
+    data = request.get_json(silent=True) or {}
+    identifier = (data.get('identifier') or data.get('email') or data.get('username') or '').strip()
+    otp = (data.get('otp') or data.get('code') or '').strip()
+    new_password = (data.get('new_password') or data.get('password') or '').strip()
+
+    if not identifier:
+        return jsonify({'error': 'Registered email or username is required.'}), 400
+    if not re.match(r'^\d{6}$', otp):
+        return jsonify({'error': 'Please enter the 6-digit verification code sent to your email.'}), 400
+    if len(new_password) < 6:
+        return jsonify({'error': 'New password must be at least 6 characters long.'}), 400
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection unavailable.'}), 500
+
+    try:
+        cursor = conn.cursor()
+        account = _resolve_reset_account(cursor, identifier)
+        if not account:
+            return jsonify({'error': 'No account found matching that email or username.'}), 404
+
+        target_email = account.get('email') or ''
+        if not target_email:
+            return jsonify({'error': 'No recovery email is linked to this account.'}), 400
+
+        cursor.execute("""
+            SELECT id, otp_hash, attempts, expires_at
+            FROM EmailOTPs
+            WHERE LOWER(email) = LOWER(?) AND purpose = 'password_reset' AND consumed = 0
+            ORDER BY created_at DESC LIMIT 1
+        """, (target_email,))
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({'error': 'No active reset code found. Please request a new verification code.'}), 400
+
+        expires_at = row['expires_at']
+        if isinstance(expires_at, datetime.datetime) and datetime.datetime.utcnow() > expires_at.replace(tzinfo=None):
+            cursor.execute('UPDATE EmailOTPs SET consumed = 1 WHERE id = ?', (row['id'],))
+            conn.commit()
+            return jsonify({'error': 'Reset code has expired. Please request a new code.'}), 400
+
+        attempts = int(row['attempts'] or 0)
+        if attempts >= OTP_MAX_ATTEMPTS:
+            cursor.execute('UPDATE EmailOTPs SET consumed = 1 WHERE id = ?', (row['id'],))
+            conn.commit()
+            return jsonify({'error': 'Too many incorrect attempts. Please request a new reset code.'}), 429
+
+        expected_digest = hash_otp(target_email, 'password_reset', otp)
+        if not hmac.compare_digest(row['otp_hash'], expected_digest):
+            new_attempts = attempts + 1
+            cursor.execute('UPDATE EmailOTPs SET attempts = ? WHERE id = ?', (new_attempts, row['id']))
+            conn.commit()
+            remaining = max(0, OTP_MAX_ATTEMPTS - new_attempts)
+            msg = (
+                'Too many incorrect attempts. Please request a new reset code.'
+                if remaining == 0
+                else f'Invalid verification code. {remaining} attempt(s) remaining.'
+            )
+            return jsonify({'error': msg}), 400
+
+        new_hash = generate_password_hash(new_password)
+        if account['table'] == 'Companies':
+            cursor.execute(
+                'UPDATE Companies SET "Password" = ? WHERE "Company ID" = ?',
+                (new_hash, account['company_id'])
+            )
+        else:
+            cursor.execute(
+                'UPDATE Users SET "Password" = ? WHERE id = ?',
+                (new_hash, account['user_id'])
+            )
+
+        cursor.execute('UPDATE EmailOTPs SET consumed = 1 WHERE id = ?', (row['id'],))
+        conn.commit()
+        return jsonify({
+            'success': True,
+            'message': 'Password reset successfully! You can now sign in with your new password.'
+        }), 200
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'error': f'Failed to reset password: {str(e)}'}), 500
+    finally:
+        conn.close()
+
+
+@api_bp.route('/auth/change-password', methods=['POST'])
+@token_required
+def change_password(current_user):
+    """
+    Allows an authenticated Admin, Classroom Teacher, or Student/Employee to change their password.
+    """
+    data = request.get_json(silent=True) or {}
+    current_password = (data.get('current_password') or '').strip()
+    new_password = (data.get('new_password') or '').strip()
+
+    if not current_password or not new_password:
+        return jsonify({'error': 'Both current password and new password are required.'}), 400
+    if len(new_password) < 6:
+        return jsonify({'error': 'New password must be at least 6 characters long.'}), 400
+    if current_password == new_password:
+        return jsonify({'error': 'New password must be different from your current password.'}), 400
+
+    role = current_user.get('role')
+    if role == 'super_admin':
+        return jsonify({'error': 'System super admin password is managed via environment configuration.'}), 400
+
+    company_id = current_user.get('company_id')
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({'error': 'Database connection unavailable.'}), 500
+
+    try:
+        cursor = conn.cursor()
+        if role == 'member':
+            member_name = (current_user.get('user_name') or current_user.get('username') or '').strip()
+            cursor.execute(
+                'SELECT id, "Password" FROM Users WHERE "Company ID" = ? AND LOWER("User Name") = LOWER(?) LIMIT 1',
+                (company_id, member_name)
+            )
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'error': 'Member account not found.'}), 404
+            stored_pw = row['Password'] or ''
+            valid = (
+                (stored_pw.startswith(('scrypt:', 'pbkdf2:', 'argon2:')) and check_password_hash(stored_pw, current_password))
+                or (stored_pw == current_password)
+            )
+            if not valid:
+                return jsonify({'error': 'Current password is incorrect.'}), 401
+            cursor.execute('UPDATE Users SET "Password" = ? WHERE id = ?', (generate_password_hash(new_password), row['id']))
+        else:
+            cursor.execute('SELECT "Password" FROM Companies WHERE "Company ID" = ? LIMIT 1', (company_id,))
+            row = cursor.fetchone()
+            if not row:
+                return jsonify({'error': 'Workspace account not found.'}), 404
+            stored_pw = row['Password'] or ''
+            valid = (
+                (stored_pw.startswith(('scrypt:', 'pbkdf2:', 'argon2:')) and check_password_hash(stored_pw, current_password))
+                or (stored_pw == current_password)
+            )
+            if not valid:
+                return jsonify({'error': 'Current password is incorrect.'}), 401
+            cursor.execute(
+                'UPDATE Companies SET "Password" = ? WHERE "Company ID" = ?',
+                (generate_password_hash(new_password), company_id)
+            )
+
+        conn.commit()
+        return jsonify({'success': True, 'message': 'Password updated successfully.'}), 200
+    except Exception as e:
+        conn.rollback()
+        return jsonify({'error': f'Failed to update password: {str(e)}'}), 500
     finally:
         conn.close()
 

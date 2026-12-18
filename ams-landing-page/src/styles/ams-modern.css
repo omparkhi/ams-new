@@ -1072,6 +1072,65 @@ body {
   color: var(--accent-amber);
 }
 
+.classroom-chart-tooltip {
+  transform: translate(-50%, calc(-100% - 12px));
+  min-width: 165px;
+  padding: 10px 12px;
+  text-align: left;
+  z-index: 10;
+  border-color: #E2E8F0;
+}
+
+.tooltip-subject-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #0F172A;
+  margin-bottom: 6px;
+}
+
+.tooltip-subject-head strong {
+  color: #5B50E5;
+}
+
+.tooltip-stats-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.74rem;
+}
+
+.tooltip-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #334155;
+}
+
+.tooltip-stat .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.tooltip-stat.present .dot {
+  background: #16A34A;
+}
+
+.tooltip-stat.absent .dot {
+  background: #EF4444;
+}
+
+.tooltip-sub-meta {
+  margin-top: 5px;
+  font-size: 0.68rem;
+  color: #64748B;
+}
+
 /* ==========================================================================
    WIDGET 2: MEMBER TYPE / DONUT GAUGE
    ========================================================================== */
@@ -1521,6 +1580,32 @@ body {
   box-shadow: 0 0 0 3px rgba(114, 104, 234, 0.12) !important;
 }
 
+.nav-badge-count {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  color: #B45309;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.modern-sidebar.collapsed .nav-badge-count {
+  display: none;
+}
+
+.att-table-section {
+  background: transparent;
+  border: none;
+  padding: 4px 0 0 0;
+}
+
 /* ==========================================================================
    CLEAN TABLE STYLES FOR LIVE ROSTER & STUDENT RECORDS TABS
    ========================================================================== */
@@ -1533,33 +1618,63 @@ body {
   background: transparent !important;
 }
 
+.roster-table:not(.payroll-table) {
+  border: 1px solid #E2E8F0 !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+  background: #FFFFFF !important;
+}
+
 .roster-table th {
-  padding: 10px 16px !important;
+  padding: 11px 16px !important;
   text-align: left !important;
-  font-size: 0.70rem !important;
-  font-weight: 400 !important;
-  color: var(--text-muted) !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.5px !important;
-  border-bottom: 1px solid var(--border-color) !important;
-  background-color: transparent !important;
-  background: transparent !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  color: #475569 !important;
+  text-transform: none !important;
+  letter-spacing: 0.1px !important;
+  border-bottom: 1px solid #E2E8F0 !important;
+  background-color: #F8FAFC !important;
+  background: #F8FAFC !important;
   border-top: none !important;
   border-left: none !important;
+  border-right: 1px solid #E2E8F0 !important;
+}
+
+.roster-table th:last-child {
   border-right: none !important;
 }
 
 .roster-table td {
-  padding: 14px 16px !important;
+  padding: 12px 16px !important;
   font-size: 0.80rem !important;
   color: var(--text-main) !important;
-  border-bottom: 1px solid #F8FAFC !important;
+  border-bottom: 1px solid #E2E8F0 !important;
   vertical-align: middle !important;
-  background-color: transparent !important;
-  background: transparent !important;
+  background-color: #FFFFFF !important;
+  background: #FFFFFF !important;
   border-top: none !important;
   border-left: none !important;
+  border-right: 1px solid #E2E8F0 !important;
+}
+
+.roster-table td:last-child {
   border-right: none !important;
+}
+
+.roster-table tbody tr:last-child td {
+  border-bottom: none !important;
+}
+
+.roster-table.payroll-table th,
+.roster-table.payroll-table td {
+  border-right: none !important;
+  background-color: transparent !important;
+  background: transparent !important;
+}
+
+.roster-table.payroll-table td {
+  border-bottom: 1px solid #F1F5F9 !important;
 }
 
 .roster-table tr {
@@ -1567,8 +1682,8 @@ body {
   background: transparent !important;
 }
 
-.roster-table tr:hover td {
-  background-color: #FAFAFD !important;
+.roster-table:not(.payroll-table) tbody tr:hover td {
+  background-color: #F8FAFF !important;
 }
 
 .member-cell {
@@ -4052,4 +4167,227 @@ body {
   background: #6857DF;
   color: #FFFFFF;
   border-color: #6857DF;
+}
+
+/* ============================================================================
+   COLLEGE CLASSROOM SIDEBAR TREE & CLEAN BACK NAVIGATION
+   ============================================================================ */
+
+.modern-sidebar.collapsed .sidebar-class-back-nav,
+.modern-sidebar.collapsed .sidebar-dept-tree {
+  display: none;
+}
+
+.sidebar-class-back-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 15px 12px;
+  margin-bottom: 4px;
+  border: none;
+  border-bottom: 1px solid #F1F5F9;
+  border-radius: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+  transition: color 0.15s ease;
+}
+
+.sidebar-class-back-nav:hover {
+  color: #4F46E5;
+}
+
+.sidebar-class-back-nav:focus {
+  outline: none;
+}
+
+.sidebar-class-back-nav:focus-visible {
+  box-shadow: 0 0 0 2px rgba(104, 87, 223, 0.22);
+}
+
+.sidebar-class-back-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-class-back-label span {
+  color: var(--text-heading);
+  font-weight: 600;
+}
+
+.sidebar-dept-tree {
+  margin: 0;
+  padding: 0;
+  border-top: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.sidebar-dept-group {
+  margin-top: -5px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.sidebar-dept-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 4px 15px 4px 18px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-dept-row:hover {
+  /* background: #F8FAFC; */
+  color: var(--primary);
+}
+
+.sidebar-dept-row.active {
+  /* background: #F4F3FF; */
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.sidebar-dept-row:focus {
+  outline: none;
+}
+
+.sidebar-dept-row:focus-visible {
+  box-shadow: 0 0 0 2px rgba(104, 87, 223, 0.22);
+}
+
+.sidebar-dept-dot {
+  width: 7px;
+  height: 7px;
+  /* border-radius: 999px;
+  background: #CBD5E1; */
+  flex-shrink: 0;
+}
+
+/* .sidebar-dept-row.active .sidebar-dept-dot,
+.sidebar-dept-row:hover .sidebar-dept-dot {
+  background: var(--primary);
+} */
+
+.sidebar-dept-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  /* text-overflow: ellipsis; */
+  white-space: nowrap;
+}
+
+.sidebar-dept-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: #94A3B8;
+  transition: transform 0.18s ease, color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.sidebar-dept-row:hover .sidebar-dept-chevron,
+.sidebar-dept-row.active .sidebar-dept-chevron {
+  color: var(--primary);
+}
+
+.sidebar-dept-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.sidebar-class-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border-left: none;
+}
+
+.sidebar-class-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 3px 15px 3px 36px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-class-item:hover {
+  background: transparent;
+  color: var(--primary);
+}
+
+.sidebar-class-item.active {
+  background: transparent;
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.sidebar-class-item:focus {
+  outline: none;
+}
+
+.sidebar-class-item:focus-visible {
+  box-shadow: 0 0 0 2px rgba(104, 87, 223, 0.22);
+}
+
+.sidebar-class-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.mb-cred-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mb-cred-badge.active {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.mb-cred-badge.pending {
+  background: #FEF3C7;
+  color: #B45309;
 }

@@ -105,3 +105,64 @@ def is_ip_matching(client_ip, allowed_ip_pattern):
                 return True
             
     return False
+
+
+def verify_geofence_for_scan(emp_lat, emp_lon, geofence_enabled, candidate_zones, is_admin_kiosk=False, is_college=False):
+    """
+    Validates incoming scan GPS coordinates against one or more allowed geofence zones.
+    candidate_zones: list of {'name': str, 'latitude': float, 'longitude': float, 'radius': int}.
+    Returns (allowed: bool, http_status: int, err_code: str | None, location_status_or_err: str).
+    """
+    if geofence_enabled not in [1, True, '1', 'true', 'True']:
+        return True, 200, None, 'Verified', None
+
+    valid_zones = [
+        z for z in (candidate_zones or [])
+        if z.get('latitude') is not None and z.get('longitude') is not None
+    ]
+    if not valid_zones:
+        return True, 200, None, 'Verified', None
+
+    if emp_lat is None or emp_lon is None or str(emp_lat).strip() == '' or str(emp_lon).strip() == '':
+        if is_admin_kiosk:
+            return True, 200, None, 'Admin Desk Kiosk', None
+        msg = (
+            'Location permission required. Please enable GPS on this device to verify classroom/campus presence.'
+            if is_college else
+            'Location permission required. Please enable GPS on this device to verify in-office presence.'
+        )
+        return False, 400, 'location_required', msg, None
+
+    evaluated = []
+    for z in valid_zones:
+        dist = calculate_haversine_distance(emp_lat, emp_lon, z['latitude'], z['longitude'])
+        if dist != -1:
+            evaluated.append((dist, int(z.get('radius') or (25 if is_college else 100)), z.get('name') or 'Campus'))
+
+    if not evaluated:
+        if is_admin_kiosk:
+            return True, 200, None, 'Admin Desk Kiosk', None
+        msg = (
+            'Could not calculate GPS distance from campus. Please retry with a clear GPS signal.'
+            if is_college else
+            'Could not calculate GPS distance from office. Please retry with a clear GPS signal.'
+        )
+        return False, 400, 'location_error', msg, None
+
+    matched = [item for item in evaluated if item[0] <= item[1]]
+    if matched:
+        best_dist, _, best_name = min(matched, key=lambda x: x[0])
+        status_label = f'In {best_name} ({best_dist}m)' if is_college else f'In-Office ({best_dist}m)'
+        return True, 200, None, status_label, best_dist
+
+    nearest_dist, nearest_rad, nearest_name = min(evaluated, key=lambda x: x[0])
+    if is_admin_kiosk:
+        return True, 200, None, f'Admin Desk Kiosk ({nearest_dist}m)', nearest_dist
+
+    dist_str = f"{round(nearest_dist / 1000.0, 1)} km" if nearest_dist >= 1000 else f"{nearest_dist} meters"
+    if is_college:
+        zone_hint = f' ({nearest_name})' if nearest_name else ''
+        msg = f'Attendance Rejected: You are outside registered classroom / lab premises{zone_hint} (Current distance: {dist_str}, Allowed: {nearest_rad}m).'
+    else:
+        msg = f'Attendance Rejected: You are outside registered office premises (Current distance: {dist_str}, Allowed: {nearest_rad}m).'
+    return False, 403, 'outside_geofence', msg, nearest_dist

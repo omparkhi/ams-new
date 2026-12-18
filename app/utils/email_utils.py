@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 JWT_SECRET = os.getenv('JWT_SECRET', 'ams-jwt-secret-key-2026-production')
 BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email'
-VALID_OTP_PURPOSES = ('org_signup', 'member_signup', 'branch_setup')
+VALID_OTP_PURPOSES = ('org_signup', 'member_signup', 'branch_setup', 'password_reset')
 OTP_RESEND_COOLDOWN_SECONDS = 45
 OTP_MAX_ATTEMPTS = 5
 
@@ -91,6 +91,12 @@ def _purpose_copy(purpose):
             'Verify your Branch Manager Email',
             'Branch Setup Verification',
             'Use the verification code below to link and verify your email for your branch dashboard.'
+        )
+    if purpose == 'password_reset':
+        return (
+            'Reset your Attendify Password',
+            'Password Reset Verification',
+            'Use the 6-digit verification code below to reset the password for your Attendify account.'
         )
     return (
         'Verify your Attendify Workspace Email',

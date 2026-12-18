@@ -1,6 +1,6 @@
 import re
 from flask import request, jsonify
-from app.utils.db_utils import get_db_connection, normalize_attendance_mode, resolve_attendance_mode
+from app.utils.db_utils import get_db_connection, normalize_attendance_mode, resolve_attendance_mode, resolve_scoped_company_id
 from app.utils.geo_utils import extract_client_ip
 from .auth import token_required
 from . import api_bp
@@ -29,6 +29,10 @@ def get_company_settings(current_user):
 
     try:
         cursor = conn.cursor()
+        req_bid = request.args.get('branch_id', '')
+        company_id, scoped_ok = resolve_scoped_company_id(cursor, current_user, req_bid)
+        if not scoped_ok:
+            return jsonify({'error': 'Unauthorized access to selected classroom.'}), 403
         cursor.execute('SELECT * FROM Companies WHERE "Company ID" = ?', (company_id,))
         row = cursor.fetchone()
         if not row:
@@ -43,6 +47,20 @@ def get_company_settings(current_user):
             data.get('Attendance Mode'),
             data.get('Parent Company ID')
         )
+        raw_min_pct = data.get('Min Attendance Pct')
+        try:
+            min_pct = int(raw_min_pct) if raw_min_pct is not None else 75
+        except (TypeError, ValueError):
+            min_pct = 75
+        data['min_attendance_pct'] = min(100, max(50, min_pct))
+        raw_elig_mode = str(data.get('Eligibility Mode') or 'individual').strip().lower()
+        data['eligibility_mode'] = 'overall' if raw_elig_mode == 'overall' else 'individual'
+        raw_buf = data.get('Default Buffer Minutes')
+        try:
+            buf_mins = int(raw_buf) if raw_buf is not None else 0
+        except (TypeError, ValueError):
+            buf_mins = 0
+        data['default_buffer_minutes'] = min(60, max(0, buf_mins))
 
         # Include client's current IP for quick 1-click whitelist button
         data['current_detected_ip'] = extract_client_ip(request)
@@ -158,7 +176,7 @@ def update_company_settings(current_user):
 
     if geofence_radius is not None and str(geofence_radius).strip() != '':
         try:
-            radius_val = max(10, int(geofence_radius))
+            radius_val = min(500, max(3, int(geofence_radius)))
             updates.append('"Geofence Radius" = ?')
             params.append(radius_val)
         except ValueError:
@@ -203,16 +221,46 @@ def update_company_settings(current_user):
         updates.append('"Is First Login" = ?')
         params.append(val)
 
+    if 'min_attendance_pct' in data and str(data.get('min_attendance_pct') or '').strip() != '':
+        try:
+            pct_val = int(data.get('min_attendance_pct'))
+            if not (50 <= pct_val <= 100):
+                return jsonify({'error': 'Minimum attendance percentage must be between 50 and 100.'}), 400
+            updates.append('"Min Attendance Pct" = ?')
+            params.append(pct_val)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Minimum attendance percentage must be an integer.'}), 400
+
+    if 'eligibility_mode' in data and data.get('eligibility_mode') is not None:
+        raw_em = str(data.get('eligibility_mode')).strip().lower()
+        updates.append('"Eligibility Mode" = ?')
+        params.append('overall' if raw_em == 'overall' else 'individual')
+
+    if 'default_buffer_minutes' in data and data.get('default_buffer_minutes') is not None and str(data.get('default_buffer_minutes')).strip() != '':
+        try:
+            buf_val = int(data.get('default_buffer_minutes'))
+            if not (0 <= buf_val <= 60):
+                return jsonify({'error': 'Default buffer window must be between 0 and 60 minutes.'}), 400
+            updates.append('"Default Buffer Minutes" = ?')
+            params.append(buf_val)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Default buffer window must be an integer.'}), 400
+
     if not updates:
         return jsonify({'message': 'No changes provided.'}), 200
 
     params.append(company_id)
+    req_bid = data.get('branch_id') or request.args.get('branch_id', '')
     conn = get_db_connection()
     if not conn:
         return jsonify({'error': 'Database error.'}), 500
 
     try:
         cursor = conn.cursor()
+        target_cid, scoped_ok = resolve_scoped_company_id(cursor, current_user, req_bid)
+        if not scoped_ok:
+            return jsonify({'error': 'Unauthorized access to selected classroom.'}), 403
+        params[-1] = target_cid
         query = f'UPDATE Companies SET {", ".join(updates)} WHERE "Company ID" = ?'
         cursor.execute(query, params)
         conn.commit()

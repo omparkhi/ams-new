@@ -58,8 +58,6 @@ export default function OrgKioskPortal() {
     ? 'Sign In'
     : cardState.memberStep === 'biometrics'
     ? 'Face Setup'
-    : cardState.memberStep === 'otp'
-    ? 'Verify Email'
     : 'Member Join';
 
   return (

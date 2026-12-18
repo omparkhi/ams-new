@@ -46,12 +46,17 @@ def get_today_attendance(current_user):
         caller_comp = cursor.fetchone()
         is_master = caller_comp and (caller_comp['Role'] == 'master_admin' or caller_comp['Account Type'] == 'multi_branch')
 
-        branch_id = request.args.get('branch_id')
+        branch_id = (request.args.get('branch_id') or '').strip()
+        dept_id_arg = (request.args.get('department_id') or '').strip()
+        if branch_id.lower().startswith('dept:') and not dept_id_arg:
+            dept_id_arg = branch_id.split(':', 1)[1].strip()
+            branch_id = ''
+
         target_ids = [company_id]
         branch_map = {company_id: caller_comp['Company Name'] if caller_comp else 'Headquarters'}
 
         if is_master:
-            cursor.execute('SELECT "Company ID", "Branch Name", "Company Name" FROM Companies WHERE "Parent Company ID" = ?', (company_id,))
+            cursor.execute('SELECT "Company ID", "Branch Name", "Company Name", "Department ID" FROM Companies WHERE "Parent Company ID" = ?', (company_id,))
             child_branches = cursor.fetchall()
             for b in child_branches:
                 b_cid = b['Company ID']
@@ -61,6 +66,12 @@ def get_today_attendance(current_user):
             if branch_id and branch_id != 'all':
                 if branch_id in branch_map:
                     target_ids = [branch_id]
+            elif dept_id_arg and dept_id_arg.lower() != 'all':
+                try:
+                    did_int = int(dept_id_arg)
+                    target_ids = [b['Company ID'] for b in child_branches if b.get('Department ID') == did_int] or ['__NO_MATCH__']
+                except ValueError:
+                    target_ids = [company_id] + [b['Company ID'] for b in child_branches]
             else:
                 target_ids = [company_id] + [b['Company ID'] for b in child_branches]
 

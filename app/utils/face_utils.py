@@ -3,6 +3,8 @@ import io
 import base64
 import pickle
 import logging
+import threading
+import time
 import urllib.request
 import numpy as np
 from PIL import Image
@@ -23,6 +25,10 @@ logger = logging.getLogger(__name__)
 _detector = None
 _recognizer = None
 _models_initialized = False
+_detector_lock = threading.Lock()
+_encodings_cache = {}
+_encodings_cache_lock = threading.Lock()
+ENCODINGS_CACHE_TTL_SEC = 60.0
 
 # Official model download URLs (OpenCV Zoo)
 YUNET_URL = "https://github.com/opencv/opencv_zoo/raw/refs/heads/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
@@ -180,11 +186,7 @@ def extract_face_embedding(img_input):
             if faces is not None and len(faces) > 0:
                 # Pick the highest-confidence face
                 best_face = max(faces, key=lambda f: f[-1])
-                aligned = recognizer.alignCrop(cv_bgr, best_face)
-                raw_feat = recognizer.feature(aligned).flatten().astype(np.float32)
-                norm = np.linalg.norm(raw_feat)
-                if norm > 0:
-                    return raw_feat / norm
+                return extract_embedding_from_detected_face(cv_bgr, best_face)
 
         # 2. Secondary: If face_recognition (dlib) is installed
         if face_recognition is not None:
@@ -204,6 +206,35 @@ def extract_face_embedding(img_input):
     except Exception as e:
         logger.error(f"Error extracting face embedding: {e}")
         return None
+
+
+def extract_embedding_from_detected_face(cv_bgr, detected_face):
+    """Extract normalized 128-d SFace vector directly from an already-detected YuNet row."""
+    if cv_bgr is None or detected_face is None:
+        return None
+    _, recognizer = get_face_pipeline()
+    if recognizer is None:
+        return None
+    try:
+        aligned = recognizer.alignCrop(cv_bgr, detected_face)
+        raw_feat = recognizer.feature(aligned).flatten().astype(np.float32)
+        norm = np.linalg.norm(raw_feat)
+        if norm > 0:
+            return raw_feat / norm
+    except Exception as e:
+        logger.debug(f"SFace extraction from detected face failed: {e}")
+    return None
+
+
+def invalidate_encodings_cache(company_id=None):
+    """Clear in-memory biometric vector cache for one tenant or all tenants."""
+    with _encodings_cache_lock:
+        if company_id is None:
+            _encodings_cache.clear()
+        else:
+            norm = str(company_id).replace(" ", "_")
+            _encodings_cache.pop(norm, None)
+            _encodings_cache.pop(str(company_id), None)
 
 
 def extract_face_embeddings_multi(images):
@@ -332,28 +363,38 @@ def check_duplicate_face(candidate_vecs, known_faces, threshold=0.50, exclude_na
     return False, None, 0.0
 
 
-def load_encodings(company_id):
+def load_encodings(company_id, cursor=None, use_cache=True):
     """
-    Loads persistent encodings for a company from PostgreSQL FaceEmbeddings table,
-    falling back to local .pkl backup if available.
-    Automatically self-heals legacy fallback vectors if profile portrait snapshot exists.
+    Loads persistent encodings for a company from in-memory TTL cache, PostgreSQL FaceEmbeddings table,
+    or local .pkl backup. Optionally reuses an open DB cursor to avoid extra connection roundtrips.
     """
     try:
         company_id_norm = company_id.replace(" ", "_")
+        if use_cache:
+            with _encodings_cache_lock:
+                cached = _encodings_cache.get(company_id_norm)
+                if cached and (time.monotonic() - cached["ts"]) < ENCODINGS_CACHE_TTL_SEC:
+                    return cached["data"]
+
         from app.utils.attendance_utils import TEMP_CHECKIN_IMAGES_DIR
 
         # 1. Primary: PostgreSQL FaceEmbeddings table
         try:
             from app.utils.db_utils import get_db_connection
-            conn = get_db_connection()
-            if conn:
+            own_conn = None
+            cur = cursor
+            if cur is None:
+                own_conn = get_db_connection()
+                if own_conn:
+                    cur = own_conn.cursor()
+
+            if cur is not None:
                 try:
-                    cursor = conn.cursor()
-                    cursor.execute(
+                    cur.execute(
                         "SELECT user_name, encodings_data FROM FaceEmbeddings WHERE company_id = %s OR company_id = %s",
                         (company_id_norm, company_id)
                     )
-                    rows = cursor.fetchall()
+                    rows = cur.fetchall()
                     if rows:
                         encodings = {}
                         needs_save = False
@@ -386,9 +427,12 @@ def load_encodings(company_id):
                             except Exception:
                                 pass
 
+                        with _encodings_cache_lock:
+                            _encodings_cache[company_id_norm] = {"data": encodings, "ts": time.monotonic()}
                         return encodings
                 finally:
-                    conn.close()
+                    if own_conn is not None:
+                        own_conn.close()
         except Exception as db_err:
             logger.warning(f"Could not query FaceEmbeddings from PostgreSQL: {db_err}")
 
@@ -413,6 +457,8 @@ def load_encodings(company_id):
         if encodings_file:
             with open(encodings_file, 'rb') as f:
                 encodings = pickle.load(f)
+            with _encodings_cache_lock:
+                _encodings_cache[company_id_norm] = {"data": encodings, "ts": time.monotonic()}
             return encodings
 
         logger.warning(f"No face encodings found for {company_id}")
@@ -464,6 +510,8 @@ def save_encodings(company_id, data):
         encodings_file = os.path.normpath(os.path.join(encodings_dir, f'face_encodings_{company_id_norm}.pkl'))
         with open(encodings_file, 'wb') as f:
             pickle.dump(data, f)
+        with _encodings_cache_lock:
+            _encodings_cache[company_id_norm] = {"data": data, "ts": time.monotonic()}
         logger.debug(f"Encodings backup saved for company {company_id}")
     except Exception as e:
         logger.error(f"Error saving encodings for company {company_id}: {str(e)}")

@@ -8,9 +8,11 @@ import {
   PayrollWalletIcon
 } from '../../components/CustomNavIcons';
 import { formatTimeIST, getLiveTimeIST } from '../../utils/timeUtils';
-import { getCurrentCoordinates } from '../../utils/geoUtils';
+import { getCurrentCoordinates, startGpsPrewarm } from '../../utils/geoUtils';
+import { acquireChallengeAndBurst } from '../../utils/livenessCapture';
 import SidebarBrandHeader from '../../components/SidebarBrandHeader';
 import SidebarProfileMenu from '../../components/SidebarProfileMenu';
+import ChangePasswordModal from '../../components/ChangePasswordModal';
 import '../../styles/ams-modern.css';
 
 const MONTHS = [
@@ -53,11 +55,14 @@ export default function MemberDashboard() {
   // Mark Attendance Webcam State
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+  const livenessChallengeRef = useRef(null);
+  const [livenessGlow, setLivenessGlow] = useState(null);
   const [streamActive, setStreamActive] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [scanMsg, setScanMsg] = useState('Position your face inside the frame to punch attendance.');
   const [scanError, setScanError] = useState('');
   const [attendancePopup, setAttendancePopup] = useState(null);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setLiveTime(getLiveTimeIST()), 1000);
@@ -87,17 +92,26 @@ export default function MemberDashboard() {
     loadMemberData(selectedMonth, selectedYear);
   }, [selectedMonth, selectedYear]);
 
-  // Manage webcam lifecycle for Mark Attendance tab
+  // Manage webcam & live GPS pre-warm lifecycle for Mark Attendance tab
   useEffect(() => {
     let stream = null;
+    let stopGpsPrewarm = null;
     if (activeTab === 'mark-attendance') {
       setScanError('');
+      stopGpsPrewarm = startGpsPrewarm();
+      api.getLivenessChallenge()
+        .then((chal) => {
+          if (chal?.challenge_token) {
+            livenessChallengeRef.current = { data: chal, fetchedAt: Date.now() };
+          }
+        })
+        .catch(() => {});
       navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' } })
         .then((s) => {
           stream = s;
           if (videoRef.current) {
             videoRef.current.srcObject = s;
-            videoRef.current.play().catch(() => {});
+            videoRef.current.play().catch(() => { });
             setStreamActive(true);
           }
         })
@@ -108,6 +122,9 @@ export default function MemberDashboard() {
       setStreamActive(false);
     }
     return () => {
+      if (stopGpsPrewarm) {
+        stopGpsPrewarm();
+      }
       if (stream) {
         stream.getTracks().forEach((t) => t.stop());
       }
@@ -128,22 +145,18 @@ export default function MemberDashboard() {
     setScanMsg('Verifying location & facial biometrics...');
 
     try {
-      const canvas = canvasRef.current;
-      const video = videoRef.current;
-      canvas.width = video.videoWidth || 640;
-      canvas.height = video.videoHeight || 480;
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-      const imageData = canvas.toDataURL('image/jpeg', 0.88);
-      const coords = await getCurrentCoordinates();
+      const [coords, livenessData] = await Promise.all([
+        getCurrentCoordinates(),
+        acquireChallengeAndBurst({
+          api,
+          challengeRef: livenessChallengeRef,
+          videoEl: videoRef.current,
+          canvasEl: canvasRef.current,
+          onGlowChange: setLivenessGlow,
+        }),
+      ]);
 
-      const res = await api.request('/kiosk/scan', {
-        method: 'POST',
-        body: {
-          image: imageData,
-          latitude: coords.latitude,
-          longitude: coords.longitude
-        }
-      });
+      const res = await api.scanKiosk(livenessData.image, '', coords, '', livenessData);
 
       if (res?.name && res.name !== 'Unknown') {
         const isCheckout = res.status === 'checkout_success';
@@ -155,7 +168,7 @@ export default function MemberDashboard() {
           message: res.message || 'Attendance recorded successfully!'
         });
         setScanMsg(res.message || 'Attendance recorded!');
-        await loadMemberData();
+        loadMemberData().catch(() => {});
       } else {
         setScanError(res?.message || 'Face not recognized. Please ensure clear lighting and face camera directly.');
         setScanMsg('Please try again.');
@@ -186,6 +199,20 @@ export default function MemberDashboard() {
   const isClassroomMode = isCollege && ((orgInfo?.attendance_mode || user?.attendance_mode || 'daily_shift').toLowerCase() === 'classroom');
   const classroomData = dashData?.classroom || null;
   const activeLecture = classroomData?.active_lecture || null;
+  const activeBufferMin = Number(activeLecture?.buffer_minutes || 0);
+  const activeExpiresMs = activeLecture?.buffer_expires_at ? Date.parse(activeLecture.buffer_expires_at) : 0;
+  const bufferRemainingSecs = (activeLecture && activeBufferMin > 0 && activeExpiresMs && !Number.isNaN(activeExpiresMs))
+    ? Math.max(0, Math.floor((activeExpiresMs - Date.now()) / 1000))
+    : null;
+  const isBufferClosed = Boolean(
+    activeLecture && activeBufferMin > 0 && (activeLecture.buffer_expired || bufferRemainingSecs === 0)
+  );
+  const formatBufferCountdown = (secs) => {
+    const s = Math.max(0, Number(secs || 0));
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
   const todayInfo = dashData?.today || {};
   const monthly = dashData?.monthly_summary || {};
   const records = dashData?.records || [];
@@ -195,6 +222,9 @@ export default function MemberDashboard() {
     : (monthly.working_days > 0
       ? Math.min(100, Math.round(((monthly.effective_days ?? 0) / monthly.working_days) * 100))
       : 0);
+  const minPct = Number(classroomData?.min_attendance_pct || 75);
+  const eligMode = classroomData?.eligibility_mode || 'individual';
+  const shortSubjectNames = classroomData?.short_subject_names || [];
 
   useEffect(() => {
     if (isCollege && activeTab === 'payslips') {
@@ -262,6 +292,7 @@ export default function MemberDashboard() {
             name={memberName}
             email={memberEmail || memberName}
             avatarUrl={dashData?.member?.avatar_url ? resolveImageUrl(dashData.member.avatar_url) : ''}
+            onChangePassword={() => { setShowChangePasswordModal(true); setMobileMenuOpen(false); }}
             onLogout={() => { logout(); setMobileMenuOpen(false); }}
           />
         </div>
@@ -314,7 +345,7 @@ export default function MemberDashboard() {
                         {orgInfo.branch_name ? ` • ${orgInfo.branch_name}` : ''} •{' '}
                         {isClassroomMode
                           ? (activeLecture
-                            ? `Live Lecture: ${activeLecture.subject_name} (Started ${activeLecture.started_at_formatted})`
+                            ? `Live Lecture: ${activeLecture.subject_name}${activeLecture.location_name ? ` • ${activeLecture.location_name}` : ''} (Started ${activeLecture.started_at_formatted})`
                             : 'Subject-Wise Lecture Attendance')
                           : `${isCollege ? 'Class' : 'Shift'}: ${orgInfo.check_in_time || '09:00 AM'} – ${orgInfo.check_out_time || '06:00 PM'}`}
                       </p>
@@ -344,11 +375,13 @@ export default function MemberDashboard() {
                           <span className="payroll-kpi-val" style={{ fontSize: '1.15rem' }}>
                             {activeLecture ? activeLecture.subject_name : 'No Live Lecture'}
                           </span>
-                          <span style={{ fontSize: '0.78rem', color: classroomData?.already_marked_active ? '#16A34A' : '#64748B' }}>
+                          <span style={{ fontSize: '0.78rem', color: classroomData?.already_marked_active ? '#16A34A' : (isBufferClosed ? '#DC2626' : '#64748B') }}>
                             {activeLecture
                               ? (classroomData?.already_marked_active
-                                ? `Marked Present at ${activeLecture.marked_at || 'today'}`
-                                : `Started at ${activeLecture.started_at_formatted} • Scan open`)
+                                ? `Marked ${activeLecture.marked_status || 'Present'} at ${activeLecture.marked_at || 'today'}`
+                                : (isBufferClosed
+                                  ? `Punch window (${activeBufferMin} min) closed • Ask faculty`
+                                  : `Started at ${activeLecture.started_at_formatted}${activeLecture.location_name ? ` • ${activeLecture.location_name}` : ''}${bufferRemainingSecs !== null ? ` • Closes in ${formatBufferCountdown(bufferRemainingSecs)}` : ' • Scan open'}`))
                               : 'Waiting for faculty to start next lecture'}
                           </span>
                         </div>
@@ -380,10 +413,14 @@ export default function MemberDashboard() {
                         <div className="payroll-kpi-info">
                           <span className="payroll-kpi-label">Overall Attendance</span>
                           <span className="payroll-kpi-val">{attendancePct}%</span>
-                          <span style={{ fontSize: '0.78rem', color: classroomData?.below_75 ? '#DC2626' : (attendancePct >= 75 ? '#16A34A' : '#64748B') }}>
+                          <span style={{ fontSize: '0.78rem', color: classroomData?.below_75 ? '#DC2626' : (attendancePct >= minPct ? '#16A34A' : '#64748B') }}>
                             {classroomData?.total_conducted > 0
-                              ? (classroomData?.below_75 ? 'Below 75% criteria warning' : 'Meets 75% college criteria')
-                              : 'Min. 75% criteria required'}
+                              ? (classroomData?.below_75
+                                ? (eligMode === 'individual' && shortSubjectNames.length > 0
+                                  ? `Short in ${shortSubjectNames.length} subject(s): ${shortSubjectNames.join(', ')}`
+                                  : `Below ${minPct}% criteria warning`)
+                                : `Meets ${minPct}% (${eligMode === 'individual' ? 'all subjects' : 'overall'})`)
+                              : `Min. ${minPct}% criteria required`}
                           </span>
                         </div>
                       </div>
@@ -459,7 +496,11 @@ export default function MemberDashboard() {
                         <div className="card-header-flex">
                           <div>
                             <h3 className="card-title">Subject-Wise Attendance Breakdown</h3>
-                            <p className="card-subtitle">Track per-subject lectures attended vs 75% college eligibility</p>
+                            <p className="card-subtitle">
+                              {eligMode === 'individual'
+                                ? `Every subject must meet >= ${minPct}% college eligibility`
+                                : `Track per-subject lectures attended vs ${minPct}% overall eligibility`}
+                            </p>
                           </div>
                         </div>
                         <div className="table-responsive">
@@ -474,19 +515,28 @@ export default function MemberDashboard() {
                               </tr>
                             </thead>
                             <tbody>
-                              {(classroomData?.subjects || []).map((sb) => (
+                              {(classroomData?.subjects || []).map((sb) => {
+                                const isShort = Boolean(sb.total > 0 && sb.percentage < minPct);
+                                const needed = sb.lectures_needed;
+                                return (
                                 <tr key={sb.subject_name}>
                                   <td><strong>{sb.subject_name}</strong></td>
                                   <td>{sb.code || '—'}</td>
                                   <td>{sb.attended} / {sb.total}</td>
-                                  <td><strong>{sb.percentage}%</strong></td>
+                                  <td><strong style={{ color: isShort ? '#DC2626' : undefined }}>{sb.percentage}%</strong></td>
                                   <td>
-                                    <span className={`status-chip ${sb.total === 0 ? 'present' : (sb.percentage >= 75 ? 'present' : 'absent')}`}>
-                                      {sb.total === 0 ? 'No Lectures Yet' : (sb.percentage >= 75 ? 'Eligible' : 'Below 75%')}
+                                    <span className={`status-chip ${sb.total === 0 ? 'present' : (!isShort ? 'present' : 'absent')}`}>
+                                      {sb.total === 0 ? 'No Lectures Yet' : (!isShort ? 'Eligible' : `Below ${minPct}%`)}
                                     </span>
+                                    {isShort && needed > 0 && (
+                                      <div style={{ fontSize: '0.72rem', color: '#B91C1C', marginTop: '3px', fontWeight: 500 }}>
+                                        Attend next {needed} lecture(s) for {minPct}%
+                                      </div>
+                                    )}
                                   </td>
                                 </tr>
-                              ))}
+                                );
+                              })}
                               {(classroomData?.subjects || []).length === 0 && (
                                 <tr>
                                   <td colSpan="5" style={{ textAlign: 'center', padding: '24px 0', color: '#94A3B8' }}>
@@ -621,15 +671,21 @@ export default function MemberDashboard() {
                         borderRadius: '12px',
                         fontSize: '0.85rem',
                         fontWeight: 600,
-                        background: activeLecture ? (classroomData?.already_marked_active ? '#DCFCE7' : '#EEF2FF') : '#FEF2F2',
-                        color: activeLecture ? (classroomData?.already_marked_active ? '#166534' : '#4338CA') : '#991B1B',
-                        border: `1px solid ${activeLecture ? (classroomData?.already_marked_active ? '#BBF7D0' : '#C7D2FE') : '#FECACA'}`
+                        background: activeLecture
+                          ? (classroomData?.already_marked_active ? '#DCFCE7' : (isBufferClosed ? '#FEF2F2' : '#EEF2FF'))
+                          : '#FEF2F2',
+                        color: activeLecture
+                          ? (classroomData?.already_marked_active ? '#166534' : (isBufferClosed ? '#991B1B' : '#4338CA'))
+                          : '#991B1B',
+                        border: `1px solid ${activeLecture ? (classroomData?.already_marked_active ? '#BBF7D0' : (isBufferClosed ? '#FECACA' : '#C7D2FE')) : '#FECACA'}`
                       }}
                     >
                       {activeLecture
                         ? (classroomData?.already_marked_active
-                          ? `Already Marked Present for ${activeLecture.subject_name} (${activeLecture.marked_at || ''})`
-                          : `Live Lecture Active: ${activeLecture.subject_name} • Started at ${activeLecture.started_at_formatted}`)
+                          ? `Already Marked ${activeLecture.marked_status || 'Present'} for ${activeLecture.subject_name} (${activeLecture.marked_at || ''})`
+                          : (isBufferClosed
+                            ? `Attendance window (${activeBufferMin} min) closed for ${activeLecture.subject_name}. Ask faculty to click "+2 Min" or mark manually.`
+                            : `Live Lecture: ${activeLecture.subject_name}${activeLecture.location_name ? ` • ${activeLecture.location_name}` : ''} • Started ${activeLecture.started_at_formatted}${bufferRemainingSecs !== null ? ` • Punch closes in ${formatBufferCountdown(bufferRemainingSecs)}` : ''}`))
                         : 'No active lecture right now. Ask your faculty to start a subject lecture.'}
                     </div>
                   )}
@@ -638,12 +694,23 @@ export default function MemberDashboard() {
                     <video ref={videoRef} width="640" height="480" autoPlay playsInline muted />
                     <div className="face-target-guide"></div>
                   </div>
+                  {livenessGlow && (
+                    <div
+                      style={{
+                        position: 'fixed',
+                        inset: 0,
+                        background: livenessGlow,
+                        pointerEvents: 'none',
+                        zIndex: 9998,
+                      }}
+                    />
+                  )}
                   <canvas ref={canvasRef} style={{ display: 'none' }} />
 
                   <button
                     type="button"
                     className="btn-solid-primary"
-                    disabled={isProcessing || !streamActive || (isClassroomMode && (!activeLecture || classroomData?.already_marked_active))}
+                    disabled={isProcessing || !streamActive || (isClassroomMode && (!activeLecture || classroomData?.already_marked_active || isBufferClosed))}
                     onClick={handleMarkAttendance}
                     style={{ margin: '12px auto 0', display: 'inline-flex', alignItems: 'center', gap: '8px' }}
                   >
@@ -652,7 +719,9 @@ export default function MemberDashboard() {
                       {isProcessing
                         ? 'Verifying Biometrics...'
                         : isClassroomMode && activeLecture
-                          ? (classroomData?.already_marked_active ? `Present in ${activeLecture.subject_name}` : `Mark Present (${activeLecture.subject_name})`)
+                          ? (classroomData?.already_marked_active
+                            ? `${activeLecture.marked_status || 'Present'} in ${activeLecture.subject_name}`
+                            : (isBufferClosed ? 'Punch Window Closed' : `Mark Present (${activeLecture.subject_name})`))
                           : 'Capture Face & Mark Attendance'}
                     </span>
                   </button>
@@ -948,6 +1017,11 @@ export default function MemberDashboard() {
           </div>
         </div>
       )}
+
+      <ChangePasswordModal
+        open={showChangePasswordModal}
+        onClose={() => setShowChangePasswordModal(false)}
+      />
     </div>
   );
 }

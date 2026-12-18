@@ -1,11 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
 import api from '../../services/api';
 import { formatTimeIST } from '../../utils/timeUtils';
+import { acquireChallengeAndBurst } from '../../utils/livenessCapture';
 import '../../styles/ams-theme.css';
 
 export default function Kiosk() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+  const livenessChallengeRef = useRef(null);
+  const [livenessGlow, setLivenessGlow] = useState(null);
 
   const [streamActive, setStreamActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
@@ -19,6 +22,13 @@ export default function Kiosk() {
     async function startCamera() {
       try {
         setCameraError('');
+        api.getLivenessChallenge()
+          .then((chal) => {
+            if (chal?.challenge_token) {
+              livenessChallengeRef.current = { data: chal, fetchedAt: Date.now() };
+            }
+          })
+          .catch(() => {});
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
           audio: false
@@ -46,18 +56,16 @@ export default function Kiosk() {
   const captureAndScan = async () => {
     if (!videoRef.current || !canvasRef.current || scanning) return;
 
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
-
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const base64Image = canvas.toDataURL('image/jpeg', 0.85);
-
     setScanning(true);
     try {
-      const res = await api.scanKiosk(base64Image);
+      const livenessData = await acquireChallengeAndBurst({
+        api,
+        challengeRef: livenessChallengeRef,
+        videoEl: videoRef.current,
+        canvasEl: canvasRef.current,
+        onGlowChange: setLivenessGlow,
+      });
+      const res = await api.scanKiosk(livenessData.image, '', null, '', livenessData);
       setResult(res);
 
       if (res.status === 'checkin_success' || res.status === 'checkout_success') {
@@ -127,6 +135,17 @@ export default function Kiosk() {
           />
 
           <canvas ref={canvasRef} style={{ display: 'none' }} />
+          {livenessGlow && (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: livenessGlow,
+                pointerEvents: 'none',
+                zIndex: 9998,
+              }}
+            />
+          )}
 
           {/* Guide Overlay */}
           <div style={{

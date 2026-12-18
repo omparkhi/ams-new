@@ -16,6 +16,7 @@ from app.utils.attendance_utils import (
     TEMP_CHECKIN_IMAGES_DIR
 )
 from .auth import token_required, _resolve_org_type
+from .classroom import resolve_eligibility_policy, lectures_needed_for_pct, evaluate_student_eligibility, _enrich_session_buffer
 from . import api_bp
 
 logger = logging.getLogger(__name__)
@@ -106,23 +107,28 @@ def get_member_dashboard(current_user):
 
             if company_meta['attendance_mode'] == 'classroom':
                 cursor.execute(
-                    'SELECT id, subject_id, subject_name, date, started_at, is_active FROM LectureSessions WHERE company_id = ? AND is_active = 1 ORDER BY id DESC LIMIT 1',
+                    'SELECT id, subject_id, subject_name, date, started_at, is_active, location_id, location_name, buffer_minutes, buffer_expires_at FROM LectureSessions WHERE company_id = ? AND is_active = 1 ORDER BY id DESC LIMIT 1',
                     (company_id,)
                 )
                 act_row = cursor.fetchone()
                 active_lecture = None
                 already_marked_active = False
                 if act_row:
-                    active_lecture = dict(act_row)
+                    active_lecture = _enrich_session_buffer(dict(act_row))
                     active_lecture['started_at_formatted'] = format_time_ist(act_row['started_at'], include_seconds=False)
                     cursor.execute(
-                        'SELECT marked_at FROM LectureAttendance WHERE session_id = ? AND user_name = ?',
+                        'SELECT marked_at, status FROM LectureAttendance WHERE session_id = ? AND user_name = ?',
                         (act_row['id'], user_name)
                     )
                     m_hit = cursor.fetchone()
                     if m_hit:
-                        already_marked_active = True
-                        active_lecture['marked_at'] = format_time_ist(m_hit['marked_at'], include_seconds=False)
+                        m_status = m_hit.get('status') or 'Present'
+                        if m_status in ('Present', 'Excused'):
+                            already_marked_active = True
+                            active_lecture['marked_at'] = format_time_ist(m_hit['marked_at'], include_seconds=False)
+                            active_lecture['marked_status'] = m_status
+                        else:
+                            active_lecture['marked_status'] = m_status
 
                 cursor.execute('SELECT id, name, code, faculty_name FROM Subjects WHERE company_id = ? ORDER BY id ASC', (company_id,))
                 subj_list = [dict(r) for r in cursor.fetchall()]
@@ -130,8 +136,13 @@ def get_member_dashboard(current_user):
                 cursor.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureSessions WHERE company_id = ? GROUP BY subject_name', (company_id,))
                 tot_map = {r['subject_name']: int(r['cnt'] or 0) for r in cursor.fetchall()}
 
-                cursor.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureAttendance WHERE company_id = ? AND user_name = ? GROUP BY subject_name', (company_id, user_name))
+                cursor.execute(
+                    "SELECT subject_name, COUNT(*) as cnt FROM LectureAttendance WHERE company_id = ? AND user_name = ? AND COALESCE(status, 'Present') IN ('Present', 'Excused') GROUP BY subject_name",
+                    (company_id, user_name)
+                )
                 att_map = {r['subject_name']: int(r['cnt'] or 0) for r in cursor.fetchall()}
+
+                min_pct, eligibility_mode = resolve_eligibility_policy(cursor, company_id)
 
                 subject_stats = []
                 seen_subjs = set()
@@ -144,29 +155,40 @@ def get_member_dashboard(current_user):
                     a = att_map.get(sname, 0)
                     sum_att += a
                     sum_tot += t
+                    pct = round((a / t) * 100, 1) if t > 0 else 0.0
+                    is_sub_short = bool(t > 0 and pct < min_pct)
                     subject_stats.append({
                         'subject_name': sname,
                         'code': s.get('code') or '',
                         'faculty_name': s.get('faculty_name') or '',
                         'attended': a,
                         'total': t,
-                        'percentage': round((a / t) * 100, 1) if t > 0 else 0.0,
+                        'percentage': pct,
+                        'below_threshold': is_sub_short,
+                        'lectures_needed': lectures_needed_for_pct(a, t, min_pct) if is_sub_short else 0,
                     })
                 for sname, t in tot_map.items():
                     if sname not in seen_subjs:
                         a = att_map.get(sname, 0)
                         sum_att += a
                         sum_tot += t
+                        pct = round((a / t) * 100, 1) if t > 0 else 0.0
+                        is_sub_short = bool(t > 0 and pct < min_pct)
                         subject_stats.append({
                             'subject_name': sname,
                             'code': '',
                             'faculty_name': '',
                             'attended': a,
                             'total': t,
-                            'percentage': round((a / t) * 100, 1) if t > 0 else 0.0,
+                            'percentage': pct,
+                            'below_threshold': is_sub_short,
+                            'lectures_needed': lectures_needed_for_pct(a, t, min_pct) if is_sub_short else 0,
                         })
 
                 overall_pct = round((sum_att / sum_tot) * 100, 1) if sum_tot > 0 else 0.0
+                below_75, short_subjects, short_subject_names = evaluate_student_eligibility(
+                    subject_stats, overall_pct, sum_tot, min_pct=min_pct, mode=eligibility_mode
+                )
                 cursor.execute(
                     'SELECT id, session_id, subject_name, date, marked_at, status, location_status, punch_distance_meters FROM LectureAttendance WHERE company_id = ? AND user_name = ? ORDER BY id DESC LIMIT 60',
                     (company_id, user_name)
@@ -191,7 +213,11 @@ def get_member_dashboard(current_user):
                     'total_attended': sum_att,
                     'total_conducted': sum_tot,
                     'overall_pct': overall_pct,
-                    'below_75': bool(sum_tot > 0 and overall_pct < 75.0),
+                    'below_75': below_75,
+                    'min_attendance_pct': min_pct,
+                    'eligibility_mode': eligibility_mode,
+                    'short_subjects': short_subjects,
+                    'short_subject_names': short_subject_names,
                     'records': lec_records,
                 }
 
@@ -329,11 +355,15 @@ def export_member_excel(current_user):
             c_row = cur_m.fetchone()
             if c_row and resolve_attendance_mode(cur_m, c_row.get('Attendance Mode'), c_row.get('Parent Company ID')) == 'classroom':
                 is_classroom_member = True
+                min_pct, elig_mode = resolve_eligibility_policy(cur_m, company_id)
                 cur_m.execute('SELECT name, code, faculty_name FROM Subjects WHERE company_id = ? ORDER BY id ASC', (company_id,))
                 subj_rows = [dict(r) for r in cur_m.fetchall()]
                 cur_m.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureSessions WHERE company_id = ? GROUP BY subject_name', (company_id,))
                 tot_map = {r['subject_name']: int(r['cnt'] or 0) for r in cur_m.fetchall()}
-                cur_m.execute('SELECT subject_name, COUNT(*) as cnt FROM LectureAttendance WHERE company_id = ? AND user_name = ? GROUP BY subject_name', (company_id, user_name))
+                cur_m.execute(
+                    "SELECT subject_name, COUNT(*) as cnt FROM LectureAttendance WHERE company_id = ? AND user_name = ? AND COALESCE(status, 'Present') IN ('Present', 'Excused') GROUP BY subject_name",
+                    (company_id, user_name)
+                )
                 att_map = {r['subject_name']: int(r['cnt'] or 0) for r in cur_m.fetchall()}
                 cur_m.execute('SELECT date, subject_name, marked_at, status, location_status FROM LectureAttendance WHERE company_id = ? AND user_name = ? ORDER BY id DESC', (company_id, user_name))
                 lec_logs = cur_m.fetchall()
@@ -346,14 +376,17 @@ def export_member_excel(current_user):
         ws.title = "Subject Attendance"
         header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
         header_font = Font(name="Arial", size=11, bold=True, color="FFFFFF")
-        ws.append(["Subject", "Code", "Faculty", "Lectures Attended", "Total Conducted", "Attendance %"])
-        for ci in range(1, 7):
+        green_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+        red_fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+        ws.append(["Subject", "Code", "Faculty", "Lectures Attended", "Total Conducted", "Attendance %", f"{min_pct}% Status"])
+        for ci in range(1, 8):
             c = ws.cell(row=1, column=ci)
             c.fill = header_fill
             c.font = header_font
             c.alignment = Alignment(horizontal="center", vertical="center")
         seen_s = set()
         sum_a, sum_t = 0, 0
+        has_short_sub = False
         for s in subj_rows:
             sn = s['name']
             seen_s.add(sn)
@@ -361,16 +394,29 @@ def export_member_excel(current_user):
             sum_a += a
             sum_t += t
             pct = round((a / t) * 100, 1) if t > 0 else 0.0
-            ws.append([sn, s.get('code') or '-', s.get('faculty_name') or '-', a, t, f"{pct}%"])
+            is_sub_short = bool(t > 0 and pct < min_pct)
+            if is_sub_short:
+                has_short_sub = True
+            st_lbl = "No Lectures" if t == 0 else (f"Below {min_pct}%" if is_sub_short else "Eligible")
+            ws.append([sn, s.get('code') or '-', s.get('faculty_name') or '-', a, t, f"{pct}%", st_lbl])
+            if t > 0:
+                ws.cell(row=ws.max_row, column=7).fill = red_fill if is_sub_short else green_fill
         for sn, t in tot_map.items():
             if sn not in seen_s:
                 a = att_map.get(sn, 0)
                 sum_a += a
                 sum_t += t
                 pct = round((a / t) * 100, 1) if t > 0 else 0.0
-                ws.append([sn, '-', '-', a, t, f"{pct}%"])
+                is_sub_short = bool(t > 0 and pct < min_pct)
+                if is_sub_short:
+                    has_short_sub = True
+                st_lbl = "No Lectures" if t == 0 else (f"Below {min_pct}%" if is_sub_short else "Eligible")
+                ws.append([sn, '-', '-', a, t, f"{pct}%", st_lbl])
+                if t > 0:
+                    ws.cell(row=ws.max_row, column=7).fill = red_fill if is_sub_short else green_fill
         overall = round((sum_a / sum_t) * 100, 1) if sum_t > 0 else 0.0
-        ws.append(["OVERALL TOTAL", "", "", sum_a, sum_t, f"{overall}%"])
+        overall_short = bool(sum_t > 0 and ((elig_mode == 'individual' and (has_short_sub or overall < min_pct)) or (elig_mode == 'overall' and overall < min_pct)))
+        ws.append(["OVERALL TOTAL", "", "", sum_a, sum_t, f"{overall}%", "No Lectures" if sum_t == 0 else (f"Short / Below {min_pct}%" if overall_short else f"Eligible (All >= {min_pct}%)")])
 
         ws_log = wb.create_sheet(title="Lecture Log")
         ws_log.append(["Date", "Subject", "Marked At", "Status", "Location"])

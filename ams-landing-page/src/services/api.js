@@ -89,14 +89,47 @@ class ApiService {
     return this.request('/students/enroll', { method: 'POST', body: data });
   }
 
-  deleteStudent(name) {
-    return this.request(`/students/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  deleteStudent(name, branchId = '', reason = '') {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch_id', branchId);
+    if (reason) params.set('reason', reason);
+    const qs = params.toString();
+    return this.request(`/students/${encodeURIComponent(name)}${qs ? `?${qs}` : ''}`, { method: 'DELETE' });
+  }
+
+  getDeletionRequests(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/approvals/deletions${query ? `?${query}` : ''}`, { method: 'GET' });
+  }
+
+  approveDeletionRequest(reqId, note = '') {
+    return this.request(`/approvals/deletions/${reqId}/approve`, { method: 'POST', body: { note } });
+  }
+
+  rejectDeletionRequest(reqId, note = '') {
+    return this.request(`/approvals/deletions/${reqId}/reject`, { method: 'POST', body: { note } });
+  }
+
+  cancelDeletionRequest(reqId) {
+    return this.request(`/approvals/deletions/${reqId}`, { method: 'DELETE' });
   }
 
   // Kiosk Endpoint
-  scanKiosk(imageData, studentName = '', coords = null) {
+  getLivenessChallenge(branchId = '') {
+    const query = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+    return this.request(`/kiosk/liveness-challenge${query}`, { method: 'GET' });
+  }
+
+  scanKiosk(imageData, studentName = '', coords = null, branchId = '', livenessData = null) {
     const payload = { image: imageData };
     if (studentName) payload.student_name = studentName;
+    if (branchId) payload.branch_id = branchId;
+    if (livenessData?.burstFrames?.length) {
+      payload.burst_frames = livenessData.burstFrames;
+    }
+    if (livenessData?.challengeToken) {
+      payload.challenge_token = livenessData.challengeToken;
+    }
     if (coords && coords.latitude !== null && coords.latitude !== undefined && coords.longitude !== null && coords.longitude !== undefined) {
       payload.latitude = coords.latitude;
       payload.longitude = coords.longitude;
@@ -144,8 +177,9 @@ class ApiService {
     return this.request('/company/my-ip', { method: 'GET' });
   }
 
-  getCompanySettings() {
-    return this.request('/company/settings', { method: 'GET' });
+  getCompanySettings(branchId = '') {
+    const query = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+    return this.request(`/company/settings${query}`, { method: 'GET' });
   }
 
   updateCompanySettings(settings) {
@@ -153,8 +187,9 @@ class ApiService {
   }
 
   // Kiosk Settings Endpoints
-  getKioskSettings() {
-    return this.request('/company/kiosk-settings', { method: 'GET' });
+  getKioskSettings(branchId = '') {
+    const query = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+    return this.request(`/company/kiosk-settings${query}`, { method: 'GET' });
   }
 
   updateKioskSettings(payload) {
@@ -213,6 +248,18 @@ class ApiService {
     return this.request('/auth/verify-otp', { method: 'POST', body: payload });
   }
 
+  sendForgotPasswordOtp(payload) {
+    return this.request('/auth/forgot-password/send-otp', { method: 'POST', body: payload });
+  }
+
+  resetPasswordWithOtp(payload) {
+    return this.request('/auth/forgot-password/reset', { method: 'POST', body: payload });
+  }
+
+  changePassword(payload) {
+    return this.request('/auth/change-password', { method: 'POST', body: payload });
+  }
+
   verifyBranchManagerEmail(payload) {
     return this.request('/branches/verify-manager-email', { method: 'POST', body: payload });
   }
@@ -229,8 +276,55 @@ class ApiService {
     });
   }
 
+  updateBranch(branchId, payload) {
+    return this.request(`/branches/${encodeURIComponent(branchId)}`, {
+      method: 'PUT',
+      body: payload
+    });
+  }
+
   deleteBranch(branchId) {
     return this.request(`/branches/${encodeURIComponent(branchId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  activateBranchCredentials(branchId, payload) {
+    return this.request(`/branches/${encodeURIComponent(branchId)}/credentials`, {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  // College Department Hierarchy Management
+  getDepartments() {
+    return this.request('/departments', { method: 'GET' });
+  }
+
+  createDepartment(payload) {
+    return this.request('/departments', {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  quickLaunchDepartments(payload) {
+    return this.request('/departments/quick-launch', {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  updateDepartment(deptId, payload) {
+    return this.request(`/departments/${deptId}`, {
+      method: 'PUT',
+      body: payload
+    });
+  }
+
+  deleteDepartment(deptId, deleteClasses = false) {
+    const query = deleteClasses ? '?delete_classes=1' : '';
+    return this.request(`/departments/${deptId}${query}`, {
       method: 'DELETE'
     });
   }
@@ -292,6 +386,39 @@ class ApiService {
 
   endLecture(payload = {}) {
     return this.request('/classroom/sessions/end', { method: 'POST', body: payload });
+  }
+
+  extendLectureBuffer(payload = {}) {
+    return this.request('/classroom/sessions/extend', { method: 'POST', body: payload });
+  }
+
+  deleteLectureSession(sessionId) {
+    return this.request(`/classroom/sessions/${sessionId}`, { method: 'DELETE' });
+  }
+
+  getLectureSessionRoster(sessionId) {
+    return this.request(`/classroom/sessions/${sessionId}/roster`, { method: 'GET' });
+  }
+
+  manualAdjustLectureAttendance(payload) {
+    return this.request('/classroom/attendance/manual', { method: 'POST', body: payload });
+  }
+
+  switchActiveLectureLocation(payload) {
+    return this.request('/classroom/sessions/active/location', { method: 'PATCH', body: payload });
+  }
+
+  getClassroomLocations(branchId = '') {
+    const query = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+    return this.request(`/classroom/locations${query}`, { method: 'GET' });
+  }
+
+  saveClassroomLocation(payload) {
+    return this.request('/classroom/locations', { method: 'POST', body: payload });
+  }
+
+  deleteClassroomLocation(locationId) {
+    return this.request(`/classroom/locations/${locationId}`, { method: 'DELETE' });
   }
 
   getClassroomToday(params = {}) {

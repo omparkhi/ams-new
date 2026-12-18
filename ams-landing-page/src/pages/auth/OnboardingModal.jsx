@@ -5,6 +5,7 @@ import { Lottie } from 'lottie-react';
 import congratulationsAnimation from '../../assets/Congratulations.json';
 import EmailOtpVerification from '../../components/EmailOtpVerification';
 import PrivacyConsentCheckbox from '../../components/PrivacyConsentCheckbox';
+import GeofenceMapPicker, { GeofenceMapModal } from '../../components/GeofenceMapPicker';
 import api from '../../services/api';
 import './OnboardingModal.css';
 
@@ -161,6 +162,16 @@ const ORG_TYPE_CARDS = [
   }
 ];
 
+const DEFAULT_ONBOARD_YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+const POPULAR_ONBOARD_DEPTS = [
+  { name: 'Computer Science & Engineering', code: 'CSE' },
+  { name: 'Information Technology', code: 'IT' },
+  { name: 'Electronics & Communication', code: 'ECE' },
+  { name: 'Mechanical Engineering', code: 'MECH' },
+  { name: 'Civil Engineering', code: 'CIVIL' },
+  { name: 'Artificial Intelligence & Data Science', code: 'AIDS' }
+];
+
 const COLLEGE_STRUCTURE_CARDS = [
   {
     attendanceMode: 'classroom',
@@ -169,7 +180,7 @@ const COLLEGE_STRUCTURE_CARDS = [
     period: '/Subject Lectures',
     whereToUse: 'Engineering & degree colleges taking per-lecture class attendance (DBMS, OS, CN, etc.).',
     description: 'Multiple subject punches per day with 1-scan Present, 75% criteria alerts, and no check-out or half-day.',
-    buttonText: 'Launch Classroom Hub →',
+    buttonText: 'Next: Add Departments →',
     features: [
       'Multi-Department / Class Hub (CSE, IT, ECE, etc.)',
       'Subject-Wise Lecture Sessions (Multiple Punches/Day)',
@@ -301,7 +312,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
         account_type: parsed.account_type || org?.account_type || 'single',
         organization_type: parsed.organization_type || org?.organization_type || 'corporate',
         attendance_mode: parsed.attendance_mode || org?.attendance_mode || 'daily_shift',
-        step0_stage: parsed.step0_stage === 'structure' ? 'structure' : 'type'
+        step0_stage: ['structure', 'departments'].includes(parsed.step0_stage) ? parsed.step0_stage : 'type'
       };
     }
   } catch (e) { }
@@ -312,6 +323,13 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
     step0_stage: 'type'
   };
 });
+
+  // Departments setup state for Classroom Master Admin Onboarding
+  const [onboardSelectedCodes, setOnboardSelectedCodes] = useState(['CSE', 'IT']);
+  const [onboardCustomDepts, setOnboardCustomDepts] = useState([]);
+  const [onboardCustomName, setOnboardCustomName] = useState('');
+  const [onboardCustomCode, setOnboardCustomCode] = useState('');
+  const [onboardYears, setOnboardYears] = useState([...DEFAULT_ONBOARD_YEARS]);
 
   // Subjects list for Classroom Onboarding Step 1
   const [onboardingSubjects, setOnboardingSubjects] = useState([]);
@@ -384,6 +402,18 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
 
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [locationSuccessMsg, setLocationSuccessMsg] = useState('');
+  const [detectedAccuracy, setDetectedAccuracy] = useState(null);
+  const [mobileGeoMapOpen, setMobileGeoMapOpen] = useState(false);
+
+  const parsedGeoLat = parseFloat(geoData.latitude);
+  const parsedGeoLon = parseFloat(geoData.longitude);
+  const hasValidGeoCoords =
+    Number.isFinite(parsedGeoLat) &&
+    Number.isFinite(parsedGeoLon) &&
+    parsedGeoLat >= -90 &&
+    parsedGeoLat <= 90 &&
+    parsedGeoLon >= -180 &&
+    parsedGeoLon <= 180;
 
   // Step 3: Office IP & PIN (persisted in localStorage across refreshes)
   const [detectedIp, setDetectedIp] = useState('');
@@ -431,7 +461,8 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
   }, [org?.kiosk_pin, user?.kiosk_pin]);
 
   // Dynamic header titles
-  const isPricingStage = currentStep === 0 && !isBranchSetup;
+  const isDeptOnboardStage = currentStep === 0 && !isBranchSetup && structureData.step0_stage === 'departments';
+  const isPricingStage = currentStep === 0 && !isBranchSetup && !isDeptOnboardStage;
   const resolvedOrgType = (
     isBranchSetup
       ? (user?.organization_type || user?.details?.['Organization Type'] || org?.organization_type || 'corporate')
@@ -463,15 +494,20 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
           title: 'Choose Your Organization Type',
           subtitle: 'Select how you operate so Attendify tailors wording, structure, and workflows for you.'
         }
-        : isCollegeOrg
+        : structureData.step0_stage === 'departments'
           ? {
-            title: 'Choose Your College Attendance Flow',
-            subtitle: 'Select Classroom Setup for subject-wise lectures or Internship Tracking for partner companies.'
+            title: 'Add College Departments',
+            subtitle: 'Select or add your branches — 1st to 4th Year classrooms are created automatically with no passwords needed yet.'
           }
-          : {
-            title: 'Company Setup Structure',
-            subtitle: 'Choose whether you are setting up a single office or a multi-branch corporate network.'
-          },
+          : isCollegeOrg
+            ? {
+              title: 'Choose Your College Attendance Flow',
+              subtitle: 'Select Classroom Setup for subject-wise lectures or Internship Tracking for partner companies.'
+            }
+            : {
+              title: 'Company Setup Structure',
+              subtitle: 'Choose whether you are setting up a single office or a multi-branch corporate network.'
+            },
     isClassroomMode
       ? {
         title: 'Add Class Subjects',
@@ -538,6 +574,16 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
           attendance_mode: effectiveAttMode
         });
 
+        if (selectedOrgType === 'college' && effectiveAttMode === 'classroom') {
+          updateStructure({
+            account_type: 'multi_branch',
+            organization_type: 'college',
+            attendance_mode: 'classroom',
+            step0_stage: 'departments'
+          });
+          return;
+        }
+
         if (refreshUser) {
           await refreshUser();
         }
@@ -571,6 +617,91 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
       updateStep(1);
     } catch (err) {
       setError(err.message || 'Could not save organization structure.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleOnboardDeptCode = (code) => {
+    setOnboardSelectedCodes((prev) => (
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    ));
+  };
+
+  const toggleOnboardYear = (yr) => {
+    setOnboardYears((prev) => (
+      prev.includes(yr) ? prev.filter((y) => y !== yr) : [...prev, yr]
+    ));
+  };
+
+  const handleAddCustomOnboardDept = () => {
+    const cleanName = onboardCustomName.trim();
+    if (!cleanName) return;
+    const rawCode = onboardCustomCode.trim().toUpperCase();
+    const autoCode = rawCode || (
+      cleanName.split(/\s+/).length === 1
+        ? cleanName.toUpperCase().slice(0, 8)
+        : cleanName.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 6)
+    );
+    const exists = POPULAR_ONBOARD_DEPTS.some((d) => d.code === autoCode)
+      || onboardCustomDepts.some((d) => d.code === autoCode);
+    if (!exists) {
+      setOnboardCustomDepts((prev) => [...prev, { name: cleanName, code: autoCode }]);
+    }
+    setOnboardSelectedCodes((prev) => (prev.includes(autoCode) ? prev : [...prev, autoCode]));
+    setOnboardCustomName('');
+    setOnboardCustomCode('');
+  };
+
+  const handleLaunchClassroomWithDepts = async (e, skipDepts = false) => {
+    if (e) e.preventDefault();
+    setError('');
+    const allChoices = [...POPULAR_ONBOARD_DEPTS, ...onboardCustomDepts];
+    const chosen = allChoices.filter((d) => onboardSelectedCodes.includes(d.code));
+
+    if (!skipDepts && chosen.length === 0) {
+      setError('Please select or add at least one department (or click Skip below).');
+      return;
+    }
+    if (!skipDepts && onboardYears.length === 0) {
+      setError('Please select at least one academic year (e.g. 1st Year).');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.updateCompanySettings({
+        account_type: 'multi_branch',
+        role: 'master_admin',
+        organization_type: 'college',
+        attendance_mode: 'classroom'
+      });
+
+      if (!skipDepts && chosen.length > 0) {
+        await api.quickLaunchDepartments({
+          departments: chosen,
+          years: onboardYears
+        });
+      }
+
+      if (refreshUser) {
+        await refreshUser();
+      }
+
+      localStorage.removeItem('ams_onboarding_step');
+      localStorage.removeItem('ams_onboarding_org');
+      localStorage.removeItem('ams_onboarding_structure');
+      localStorage.removeItem('ams_onboarding_shift');
+      localStorage.removeItem('ams_onboarding_geo');
+      localStorage.removeItem('ams_onboarding_network');
+
+      if (onComplete) {
+        onComplete();
+      } else {
+        navigate('/app/branches');
+      }
+    } catch (err) {
+      setError(err.message || 'Could not save college departments. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -720,6 +851,7 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
         const lat = pos.coords.latitude.toFixed(7);
         const lon = pos.coords.longitude.toFixed(7);
         const acc = Math.round(pos.coords.accuracy || 10);
+        setDetectedAccuracy(acc);
         updateGeo({
           latitude: lat,
           longitude: lon,
@@ -819,12 +951,18 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
 
   const isSingleLaunchCard = false;
 
+  const isGeoSplitStage = currentStep === 2 && hasValidGeoCoords;
+
   return (
     <div
       className={`onboarding-card-container ${
         isPricingStage
           ? `onboarding-pricing-stage ${isSingleLaunchCard ? 'is-single-card' : 'is-two-cards'}`
-          : ''
+          : isDeptOnboardStage
+            ? 'onboarding-dept-stage'
+            : isGeoSplitStage
+              ? 'onboarding-geo-split-stage'
+              : ''
       }`}
     >
       {/* Modal Inner Header */}
@@ -955,6 +1093,140 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
                   />
                 ))}
               </div>
+            ) : structureData.step0_stage === 'departments' ? (
+              <form onSubmit={(e) => handleLaunchClassroomWithDepts(e, false)} noValidate>
+                <div className="onboarding-form-group" style={{ marginBottom: '14px' }}>
+                  <label className="onboarding-form-label" style={{ marginTop: 0 }}>
+                    Select Departments
+                  </label>
+                  <div className="onboarding-dept-row-list">
+                    {[...POPULAR_ONBOARD_DEPTS, ...onboardCustomDepts].map((dept) => {
+                      const selected = onboardSelectedCodes.includes(dept.code);
+                      return (
+                        <button
+                          key={dept.code}
+                          type="button"
+                          onClick={() => toggleOnboardDeptCode(dept.code)}
+                          className={`onboarding-dept-block ${selected ? 'selected' : ''}`}
+                        >
+                          <span className={`signup-consent-box ${selected ? 'checked' : ''}`} style={{ marginTop: 0 }}>
+                            {selected && (
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            )}
+                          </span>
+                          <span className="onboarding-dept-block-name">
+                            {dept.name}{dept.code ? ` (${dept.code})` : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="onboarding-grid-2" style={{ marginTop: '4px' }}>
+                  <div className="onboarding-form-group" style={{ marginBottom: '12px' }}>
+                    <label className="onboarding-form-label" style={{ marginTop: '6px' }}>Custom Department</label>
+                    <div className="onboarding-input-box">
+                      <input
+                        type="text"
+                        value={onboardCustomName}
+                        onChange={(e) => setOnboardCustomName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && onboardCustomName.trim()) {
+                            e.preventDefault();
+                            handleAddCustomOnboardDept();
+                          }
+                        }}
+                        placeholder="e.g. Biotechnology, MCA"
+                        className="onboarding-text-input"
+                      />
+                    </div>
+                  </div>
+                  <div className="onboarding-form-group" style={{ marginBottom: '12px' }}>
+                    <label className="onboarding-form-label" style={{ marginTop: '6px' }}>Code (Optional)</label>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <div className="onboarding-input-box" style={{ flex: 1 }}>
+                        <input
+                          type="text"
+                          value={onboardCustomCode}
+                          onChange={(e) => setOnboardCustomCode(e.target.value.toUpperCase())}
+                          placeholder="e.g. BIOTECH"
+                          className="onboarding-text-input"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddCustomOnboardDept}
+                        className="onboarding-subject-add-btn"
+                        style={{ background: '#FFFFFF', color: '#5B4BD6' }}
+                      >
+                        + Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="onboarding-form-group" style={{ marginBottom: '16px' }}>
+                  <label className="onboarding-form-label" style={{ marginTop: '6px' }}>
+                    Default Academic Years Auto-Created Inside Each Department
+                  </label>
+                  <div className="onboarding-years-grid">
+                    {DEFAULT_ONBOARD_YEARS.map((yr) => {
+                      const active = onboardYears.includes(yr);
+                      return (
+                        <button
+                          key={yr}
+                          type="button"
+                          onClick={() => toggleOnboardYear(yr)}
+                          className={`onboarding-dept-block ${active ? 'selected' : ''}`}
+                        >
+                          <span className={`signup-consent-box ${active ? 'checked' : ''}`} style={{ marginTop: 0 }}>
+                            {active && (
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            )}
+                          </span>
+                          <span className="onboarding-dept-block-name">{yr}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="onboarding-btn-row" style={{ marginTop: '14px' }}>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => { setError(''); updateStructure({ step0_stage: 'structure' }); }}
+                    className="onboarding-back-btn"
+                  >
+                    ← Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="onboarding-next-btn"
+                  >
+                    {submitting
+                      ? 'Creating Departments...'
+                      : `Create (${onboardSelectedCodes.length}) & Launch Hub →`}
+                  </button>
+                </div>
+
+                <div style={{ textAlign: 'center', marginTop: '12px' }}>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleLaunchClassroomWithDepts(null, true)}
+                    className="onboarding-skip-link"
+                  >
+                    Skip for now &amp; add later inside dashboard →
+                  </button>
+                </div>
+              </form>
             ) : isCollegeOrg ? (
               <div>
                 <div className="onboarding-pricing-grid two-col">
@@ -1188,133 +1460,219 @@ export default function OnboardingModal({ registeredOrg, onComplete }) {
               SLIDE 2: Office Geofencing & GPS Detection
               ================================================================= */}
           <div className="onboarding-slide" aria-hidden={currentStep !== 2}>
-            <form onSubmit={(e) => handleGeoSubmit(e, false)}>
-              <div className="onboarding-form-group">
-                <label className="onboarding-form-label">
-                  {isCollegeOrg ? 'Allowed Classroom / Wing Radius' : 'Allowed Perimeter Radius'}
-                </label>
-                <div className="onboarding-radius-group">
-                  {(isCollegeOrg
-                    ? [
-                      { val: 15, label: '15m' },
-                      { val: 25, label: '25m' },
-                      { val: 50, label: '50m' },
-                      { val: 100, label: '100m' }
-                    ]
-                    : [
-                      { val: 50, label: '50m' },
-                      { val: 100, label: '100m' },
-                      { val: 250, label: '250m' },
-                      { val: 500, label: '500m' }
-                    ]
-                  ).map((item) => (
-                    <button
-                      key={item.val}
-                      type="button"
-                      className={`onboarding-radius-pill ${geoData.geofence_radius === item.val ? 'selected' : ''}`}
-                      onClick={() => updateGeo({ geofence_radius: item.val })}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-                {isCollegeOrg && (
-                  <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: 'rgba(255, 255, 255, 0.8)', lineHeight: 1.4 }}>
-                    Tip: 25m–50m works best for classrooms. Indoor GPS can drift ±15–30m inside buildings; pair with Campus Wi-Fi IP in the next step for room-level accuracy.
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={handleDetectLocation}
-                  disabled={detectingLocation}
-                  className="onboarding-detect-btn"
-                >
-                  {detectingLocation ? (
-                    <>
-                      <span className="spinner-icon"></span>
-                      <span>Acquiring GPS Signal...</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                        <circle cx="12" cy="12" r="10"></circle>
-                        <line x1="22" y1="12" x2="18" y2="12"></line>
-                        <line x1="6" y1="12" x2="2" y2="12"></line>
-                        <line x1="12" y1="6" x2="12" y2="2"></line>
-                        <line x1="12" y1="22" x2="12" y2="18"></line>
-                      </svg>
-                      <span>{isCollegeOrg ? 'Detect Current Campus Location' : 'Detect Current Office Location'}</span>
-                    </>
+            <div className={hasValidGeoCoords ? 'onboarding-geo-split' : ''}>
+              <form className="onboarding-geo-form-col" onSubmit={(e) => handleGeoSubmit(e, false)}>
+                <div className="onboarding-form-group">
+                  <div className="onboarding-radius-header">
+                    <label className="onboarding-form-label" style={{ marginBottom: 0 }}>
+                      {isCollegeOrg ? 'Allowed Classroom / Wing Radius' : 'Allowed Perimeter Radius'}
+                    </label>
+                    <span className="onboarding-radius-badge">{geoData.geofence_radius}m</span>
+                  </div>
+                  <div className="onboarding-radius-group">
+                    {(isCollegeOrg
+                      ? [
+                        { val: 10, label: '10m' },
+                        { val: 25, label: '25m' },
+                        { val: 50, label: '50m' },
+                        { val: 100, label: '100m' }
+                      ]
+                      : [
+                        { val: 50, label: '50m' },
+                        { val: 100, label: '100m' },
+                        { val: 250, label: '250m' },
+                        { val: 500, label: '500m' }
+                      ]
+                    ).map((item) => (
+                      <button
+                        key={item.val}
+                        type="button"
+                        className={`onboarding-radius-pill ${Number(geoData.geofence_radius) === item.val ? 'selected' : ''}`}
+                        onClick={() => updateGeo({ geofence_radius: item.val })}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="onboarding-radius-slider-wrap">
+                    <input
+                      type="range"
+                      min={3}
+                      max={isCollegeOrg ? 200 : 500}
+                      step={1}
+                      value={Math.max(3, Math.min(isCollegeOrg ? 200 : 500, Number(geoData.geofence_radius) || 25))}
+                      onChange={(e) => updateGeo({ geofence_radius: Number(e.target.value) })}
+                      className="geo-range-slider glass"
+                      aria-label="Adjust geofence radius in meters"
+                    />
+                    <div className="onboarding-slider-scale">
+                      <span>3m (Tight Room)</span>
+                      <span>{isCollegeOrg ? '200m (Campus)' : '500m (Campus)'}</span>
+                    </div>
+                  </div>
+                  {isCollegeOrg && (
+                    <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: 'rgba(255, 255, 255, 0.8)', lineHeight: 1.4 }}>
+                      Tip: Switch the map to <strong>Inside Room</strong> to check your radius against exact room meters, or use <strong>Satellite</strong> for full campus.
+                    </p>
                   )}
-                </button>
+                </div>
 
-                {locationSuccessMsg && (
-                  <div className="onboarding-location-badge">
-                    ✓ {locationSuccessMsg}
+                <div>
+                  <button
+                    type="button"
+                    onClick={handleDetectLocation}
+                    disabled={detectingLocation}
+                    className="onboarding-detect-btn"
+                  >
+                    {detectingLocation ? (
+                      <>
+                        <span className="spinner-icon"></span>
+                        <span>Acquiring GPS Signal...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="10"></circle>
+                          <line x1="22" y1="12" x2="18" y2="12"></line>
+                          <line x1="6" y1="12" x2="2" y2="12"></line>
+                          <line x1="12" y1="6" x2="12" y2="2"></line>
+                          <line x1="12" y1="22" x2="12" y2="18"></line>
+                        </svg>
+                        <span>{isCollegeOrg ? 'Detect Current Campus Location' : 'Detect Current Office Location'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  {locationSuccessMsg && (
+                    <div className="onboarding-location-badge">
+                      ✓ {locationSuccessMsg}
+                    </div>
+                  )}
+
+                  {hasValidGeoCoords && (
+                    <button
+                      type="button"
+                      className="onboarding-mobile-map-btn"
+                      onClick={() => setMobileGeoMapOpen(true)}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+                        <line x1="8" y1="2" x2="8" y2="18"></line>
+                        <line x1="16" y1="6" x2="16" y2="22"></line>
+                      </svg>
+                      <span>Check Radius Visualization on Map</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="onboarding-grid-2">
+                  <div className="onboarding-form-group">
+                    <label className="onboarding-form-label">{isCollegeOrg ? 'Campus Latitude' : 'Office Latitude'}</label>
+                    <div className="onboarding-input-box">
+                      <input
+                        type="text"
+                        value={geoData.latitude}
+                        onChange={(e) => updateGeo({ latitude: e.target.value })}
+                        placeholder="e.g. 18.5204303"
+                        className="onboarding-text-input"
+                      />
+                    </div>
                   </div>
-                )}
-              </div>
-
-              <div className="onboarding-grid-2">
-                <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">{isCollegeOrg ? 'Campus Latitude' : 'Office Latitude'}</label>
-                  <div className="onboarding-input-box">
-                    <input
-                      type="text"
-                      value={geoData.latitude}
-                      onChange={(e) => updateGeo({ latitude: e.target.value })}
-                      placeholder="e.g. 18.5204303"
-                      className="onboarding-text-input"
-                    />
+                  <div className="onboarding-form-group">
+                    <label className="onboarding-form-label">{isCollegeOrg ? 'Campus Longitude' : 'Office Longitude'}</label>
+                    <div className="onboarding-input-box">
+                      <input
+                        type="text"
+                        value={geoData.longitude}
+                        onChange={(e) => updateGeo({ longitude: e.target.value })}
+                        placeholder="e.g. 73.8567437"
+                        className="onboarding-text-input"
+                      />
+                    </div>
                   </div>
                 </div>
-                <div className="onboarding-form-group">
-                  <label className="onboarding-form-label">{isCollegeOrg ? 'Campus Longitude' : 'Office Longitude'}</label>
-                  <div className="onboarding-input-box">
-                    <input
-                      type="text"
-                      value={geoData.longitude}
-                      onChange={(e) => updateGeo({ longitude: e.target.value })}
-                      placeholder="e.g. 73.8567437"
-                      className="onboarding-text-input"
-                    />
-                  </div>
-                </div>
-              </div>
 
-              <div className="onboarding-checkbox-row">
-                <label className="onboarding-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={geoData.geofence_enabled}
-                    onChange={(e) => updateGeo({ geofence_enabled: e.target.checked })}
+                <div className="onboarding-checkbox-row">
+                  <label className="onboarding-checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={geoData.geofence_enabled}
+                      onChange={(e) => updateGeo({ geofence_enabled: e.target.checked })}
+                    />
+                    <span>Enforce GPS Geofencing (Reject attendance outside boundary)</span>
+                  </label>
+                </div>
+
+                <div className="onboarding-btn-row">
+                  <button
+                    type="button"
+                    onClick={() => updateStep(1)}
+                    className="onboarding-back-btn"
+                  >
+                    ← Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="onboarding-next-btn"
+                  >
+                    {submitting
+                      ? 'Saving Location...'
+                      : (isCollegeOrg ? 'Next: Campus Network & PIN →' : 'Next: Office Network & PIN →')}
+                  </button>
+                </div>
+              </form>
+
+              {hasValidGeoCoords && (
+                <div className="onboarding-geo-map-col">
+                  <GeofenceMapPicker
+                    latitude={geoData.latitude}
+                    longitude={geoData.longitude}
+                    radius={geoData.geofence_radius}
+                    accuracyMeters={detectedAccuracy}
+                    variant="glass"
+                    height={360}
+                    onCoordinatesChange={(lat, lon) => {
+                      setDetectedAccuracy(null);
+                      updateGeo({ latitude: lat, longitude: lon, geofence_enabled: true });
+                      setLocationSuccessMsg(`Pin adjusted: ${lat}°, ${lon}°`);
+                    }}
                   />
-                  <span>Enforce GPS Geofencing (Reject attendance outside boundary)</span>
-                </label>
-              </div>
+                </div>
+              )}
+            </div>
 
-              <div className="onboarding-btn-row">
-                <button
-                  type="button"
-                  onClick={() => updateStep(1)}
-                  className="onboarding-back-btn"
-                >
-                  ← Back
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="onboarding-next-btn"
-                >
-                  {submitting
-                    ? 'Saving Location...'
-                    : (isCollegeOrg ? 'Next: Campus Network & PIN →' : 'Next: Office Network & PIN →')}
-                </button>
-              </div>
-            </form>
+            <GeofenceMapModal
+              isOpen={mobileGeoMapOpen && currentStep === 2}
+              onClose={() => setMobileGeoMapOpen(false)}
+              title="Radius Visualization & Pin Adjustment"
+              subtitle="Drag the purple pin onto your building or switch to Inside Room to check exact meter dimensions."
+              latitude={geoData.latitude}
+              longitude={geoData.longitude}
+              radius={geoData.geofence_radius}
+              minRadius={3}
+              maxRadius={isCollegeOrg ? 200 : 500}
+              accuracyMeters={detectedAccuracy}
+              presets={isCollegeOrg
+                ? [
+                  { val: 10, label: '10m' },
+                  { val: 25, label: '25m' },
+                  { val: 50, label: '50m' },
+                  { val: 100, label: '100m' }
+                ]
+                : [
+                  { val: 50, label: '50m' },
+                  { val: 100, label: '100m' },
+                  { val: 250, label: '250m' },
+                  { val: 500, label: '500m' }
+                ]}
+              onCoordinatesChange={(lat, lon) => {
+                setDetectedAccuracy(null);
+                updateGeo({ latitude: lat, longitude: lon, geofence_enabled: true });
+                setLocationSuccessMsg(`Pin adjusted: ${lat}°, ${lon}°`);
+              }}
+              onRadiusChange={(val) => updateGeo({ geofence_radius: val })}
+            />
           </div>
 
           {/* =================================================================

@@ -253,7 +253,7 @@ export default function Signup() {
             <div className="card-inner-header">
               <h1 className="card-inner-title">
                 {signupMode === 'member'
-                  ? (memberStep === 'biometrics' ? 'Face Setup' : memberStep === 'otp' ? 'Verify Email' : 'Member Join')
+                  ? (memberStep === 'biometrics' ? 'Face Setup' : 'Member Join')
                   : (orgStep === 'otp' ? 'Verify Email' : 'Register')}
               </h1>
               <div className="signup-signin-footer">
