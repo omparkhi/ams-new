@@ -36,6 +36,10 @@ from app.utils.attendance_utils import (
     calculate_hours,
     get_ist_now,
     format_time_ist,
+    get_company_attendance_policy,
+    check_checkout_eligibility,
+    find_open_overnight_record,
+    reconcile_missed_checkouts,
     TEMP_CHECKIN_IMAGES_DIR
 )
 from .auth import token_required, generate_token, JWT_SECRET
@@ -153,7 +157,9 @@ def kiosk_scan(current_user):
 
         distance_meters = None
         location_status = 'Verified'
+        policy = get_company_attendance_policy(company_id, conn=req_conn)
         is_admin_kiosk = current_user.get('role') in ('company_admin', 'branch_admin', 'master_admin')
+        bypass_admin_gps = is_admin_kiosk and policy.get('bypass_geofence_admin_kiosk', True)
 
         # Build candidate geofence zones (supports primary campus + saved multi-location rooms/labs)
         candidate_zones = []
@@ -193,9 +199,9 @@ def kiosk_scan(current_user):
                 # 'Any Saved Room / Lab' (location_id == 0) OR no primary coords set -> allow all saved rooms + primary
                 candidate_zones.extend(saved_locs)
 
-        # Enforcement 1: Geofencing (strict for member/kiosk; laptop-safe fallback for Admin Desk Kiosk)
+        # Enforcement 1: Geofencing (strict for member/kiosk; laptop-safe fallback for Admin Desk Kiosk when enabled)
         allowed, geo_http, geo_code, geo_msg_or_status, distance_meters = verify_geofence_for_scan(
-            emp_lat, emp_lon, geofence_enabled, candidate_zones, is_admin_kiosk=is_admin_kiosk, is_college=is_college
+            emp_lat, emp_lon, geofence_enabled, candidate_zones, is_admin_kiosk=bypass_admin_gps, is_college=is_college
         )
         if not allowed:
             return jsonify({'status': geo_code, 'error': geo_msg_or_status}), geo_http
@@ -440,10 +446,28 @@ def kiosk_scan(current_user):
             req_conn = None
             req_cur = None
 
-        attendance = read_attendance_from_db(company_id)
-        today_records = [r for r in attendance if r[0] == matched_name and r[1] == today]
+        reconcile_missed_checkouts(company_id)
 
-        def save_location_audit(student_name):
+        overnight_rec = find_open_overnight_record(company_id, matched_name, now, policy)
+        today_records = []
+        target_date = today
+
+        if overnight_rec:
+            target_date = overnight_rec['date']
+            today_records = [[
+                matched_name,
+                overnight_rec['date'],
+                overnight_rec['in_time'],
+                overnight_rec.get('out_time') or '',
+            ]]
+        else:
+            attendance = read_attendance_from_db(company_id)
+            today_records = [r for r in attendance if r[0] == matched_name and r[1] == today]
+
+        target_snapshot_filename = f"{company_id}_{matched_name}_{target_date.replace('/', '-')}.jpg"
+        target_snapshot_path = os.path.join(TEMP_CHECKIN_IMAGES_DIR, target_snapshot_filename)
+
+        def save_location_audit(student_name, audit_date):
             try:
                 rec_conn = get_db_connection()
                 if rec_conn:
@@ -452,35 +476,36 @@ def kiosk_scan(current_user):
                         UPDATE AttendanceRecords
                         SET punch_latitude = ?, punch_longitude = ?, punch_distance_meters = ?, punch_ip = ?, location_status = ?
                         WHERE company_id = ? AND user_name = ? AND date = ?
-                    """, (emp_lat, emp_lon, distance_meters, client_ip, location_status, company_id, student_name, today))
+                    """, (emp_lat, emp_lon, distance_meters, client_ip, location_status, company_id, student_name, audit_date))
                     rec_conn.commit()
                     rec_conn.close()
             except Exception as e_audit:
                 logger.warning(f"Could not record attendance location audit trail: {e_audit}")
 
-        # Case A: First scan of the day -> Check-In
+        # Case A: First scan of the shift -> Check-In
         if not today_records or (not today_records[-1][2] and not today_records[-1][3]):
-            success, expected_checkout, day_status = log_attendance(company_id, matched_name, 'checkin')
+            success, result_val, day_status = log_attendance(company_id, matched_name, 'checkin')
             if success:
-                save_location_audit(matched_name)
-                try:
-                    pil_image.save(snapshot_path)
-                except Exception as e:
-                    logger.warning(f"Could not save check-in snapshot: {e}")
+                save_location_audit(matched_name, target_date)
+                _save_snapshots_async(pil_image.copy(), [target_snapshot_path])
 
                 return jsonify({
                     'status': 'checkin_success',
                     'name': matched_name,
                     'checkin_time': format_time_ist(time_str),
-                    'expected_checkout': format_time_ist(expected_checkout),
+                    'expected_checkout': format_time_ist(result_val),
                     'day_status': day_status,
                     'location_status': location_status,
-                    'message': f"Checked in successfully! Expected out: {format_time_ist(expected_checkout)} ({day_status})"
+                    'message': f"Checked in successfully! Expected out: {format_time_ist(result_val)} ({day_status})"
                 }), 200
             else:
-                return jsonify({'status': 'error', 'message': 'Failed to record check-in.'}), 500
+                return jsonify({
+                    'status': 'shift_closed',
+                    'error': result_val or 'Check-in rejected by shift policy.',
+                    'message': result_val or 'Failed to record check-in.'
+                }), 403
 
-        # Case B: Already has records today
+        # Case B: Already has open or completed record
         last_record = today_records[-1]
         checkin_str = last_record[2]
         checkout_str = last_record[3]
@@ -494,30 +519,24 @@ def kiosk_scan(current_user):
 
         if checkin_str and not checkout_str:
             try:
-                checkin_dt = datetime.strptime(checkin_str, '%H:%M:%S').time()
-                now_naive = now.replace(tzinfo=None) if hasattr(now, 'tzinfo') and now.tzinfo is not None else now
-                checkin_full = datetime.combine(now_naive.date(), checkin_dt)
-                time_worked = now_naive - checkin_full
-
-                # Prevent immediate accidental duplicate scan within 3 seconds
-                if time_worked.total_seconds() < 3:
+                allowed, rem_sec, wait_msg = check_checkout_eligibility(checkin_str, target_date, now, policy)
+                if not allowed:
                     return jsonify({
                         'status': 'checkout_blocked',
                         'name': matched_name,
                         'checkin_time': format_time_ist(checkin_str),
-                        'message': f"Check-in just recorded at {format_time_ist(checkin_str)}. Please wait a moment before checking out."
+                        'remaining_seconds': rem_sec,
+                        'message': wait_msg
                     }), 200
 
                 # Qualified for Check-Out
-                success, hours, day_status = log_attendance(company_id, matched_name, 'checkout')
+                success, hours, day_status = log_attendance(
+                    company_id, matched_name, 'checkout', target_date_str=target_date
+                )
                 if success:
-                    save_location_audit(matched_name)
-                    # Preserve check-in snapshot proof for supervisor review, and optionally save checkout snapshot
-                    try:
-                        checkout_filename = f"{company_id}_{matched_name}_{today.replace('/', '-')}_out.jpg"
-                        pil_image.save(os.path.join(TEMP_CHECKIN_IMAGES_DIR, checkout_filename))
-                    except Exception as e:
-                        logger.warning(f"Could not save checkout snapshot: {e}")
+                    save_location_audit(matched_name, target_date)
+                    checkout_filename = f"{company_id}_{matched_name}_{target_date.replace('/', '-')}_out.jpg"
+                    _save_snapshots_async(pil_image.copy(), [os.path.join(TEMP_CHECKIN_IMAGES_DIR, checkout_filename)])
 
                     return jsonify({
                         'status': 'checkout_success',
@@ -529,7 +548,7 @@ def kiosk_scan(current_user):
                         'message': f"Checked out successfully! Total worked: {hours} hours ({day_status})."
                     }), 200
                 else:
-                    return jsonify({'status': 'error', 'message': 'Failed to record check-out.'}), 500
+                    return jsonify({'status': 'error', 'message': hours or 'Failed to record check-out.'}), 500
 
             except Exception as ex:
                 logger.error(f"Error checking worked duration: {ex}")

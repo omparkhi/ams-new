@@ -14,6 +14,7 @@ except ImportError:
     face_recognition = None
 
 from app.utils.db_utils import get_db_connection, resolve_scoped_company_id
+from app.utils.crypto_utils import decrypt_vectors_payload
 from app.utils.face_utils import (
     load_encodings,
     save_encodings,
@@ -101,14 +102,22 @@ def list_students(current_user):
         except Exception as pe:
             logger.debug(f"Could not query DeletionRequests map: {pe}")
 
-        encodings_cache = {}
-        for cid in target_ids:
-            encodings_cache[cid] = load_encodings(cid)
+        # Single batched query across all scoped branches avoids N+1 biometric reads
+        cursor.execute(
+            f'SELECT company_id, user_name, encodings_data FROM FaceEmbeddings WHERE company_id IN ({placeholders})',
+            tuple(target_ids)
+        )
+        bio_rows = cursor.fetchall()
+        bio_counts = {}
+        for br in bio_rows:
+            raw_blob = br.get('encodings_data')
+            vecs = decrypt_vectors_payload(bytes(raw_blob)) if raw_blob is not None else []
+            bio_counts[(br['company_id'], br['user_name'])] = len(vecs) if vecs else 0
 
         for u in users_rows:
             name = u['User Name']
             u_cid = u['Company ID']
-            c_encs = encodings_cache.get(u_cid, {})
+            vec_count = bio_counts.get((u_cid, name), 0)
             profile_name = f"{u_cid}_{name}_profile.jpg"
             has_profile = os.path.exists(os.path.join(TEMP_CHECKIN_IMAGES_DIR, profile_name))
             pend = pending_map.get((u_cid, name))
@@ -116,17 +125,17 @@ def list_students(current_user):
                 'name': name,
                 'company_id': u_cid,
                 'branch_name': branch_map.get(u_cid, 'Headquarters'),
-                'has_biometrics': name in c_encs,
-                'vector_count': len(c_encs.get(name, [])),
+                'has_biometrics': vec_count > 0,
+                'vector_count': vec_count,
                 'avatar_url': f"/api/attendance/snapshot/{urllib.parse.quote(profile_name)}" if has_profile else None,
                 'pending_deletion': bool(pend),
                 'pending_deletion_request': pend,
             })
 
         return jsonify({'students': students, 'total': len(students)}), 200
-    except Exception as e:
-        logger.error(f"Error fetching students: {e}")
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception("Error fetching students")
+        return jsonify({'error': 'Failed to load students.'}), 500
     finally:
         conn.close()
 
@@ -160,6 +169,8 @@ def enroll_student(current_user):
 
         if not name:
             return jsonify({'error': 'Student Name is required.'}), 400
+        if any(sep in name for sep in ('/', '\\', '..')):
+            return jsonify({'error': 'Student Name contains invalid path characters.'}), 400
 
         if not images or not isinstance(images, list):
             return jsonify({'error': 'An array of captured camera images is required.'}), 400
@@ -266,16 +277,20 @@ def enroll_student(current_user):
         encodings[name] = known_face_encodings
         try:
             save_encodings(company_id, encodings)
-        except Exception as e:
-            logger.error(f"Failed to save biometric encodings: {e}")
-            return jsonify({'error': f'Failed to save biometric encodings: {str(e)}'}), 500
+        except Exception:
+            logger.exception("Failed to save biometric encodings")
+            return jsonify({'error': 'Failed to save biometric encodings.'}), 500
 
         # 3. Save student reference portrait snapshot image
         try:
             from app.utils.attendance_utils import TEMP_CHECKIN_IMAGES_DIR
             os.makedirs(TEMP_CHECKIN_IMAGES_DIR, exist_ok=True)
-            profile_filename = f"{company_id}_{name}_profile.jpg"
-            profile_path = os.path.join(TEMP_CHECKIN_IMAGES_DIR, profile_filename)
+            base_dir = os.path.realpath(TEMP_CHECKIN_IMAGES_DIR)
+            safe_name = os.path.basename(name)
+            profile_filename = f"{company_id}_{safe_name}_profile.jpg"
+            profile_path = os.path.realpath(os.path.join(base_dir, profile_filename))
+            if not profile_path.startswith(base_dir + os.sep):
+                raise ValueError("Unsafe profile image path")
 
             first_img_data = images[0]
             if ',' in first_img_data:
@@ -284,7 +299,7 @@ def enroll_student(current_user):
             profile_bytes = base64.b64decode(first_img_data)
             with open(profile_path, "wb") as pf:
                 pf.write(profile_bytes)
-            logger.info(f"Persisted profile snapshot for {name} to {profile_filename}")
+            logger.info(f"Persisted profile snapshot for {safe_name} to {profile_filename}")
         except Exception as e:
             logger.warning(f"Could not persist student profile avatar image: {e}")
 
@@ -297,9 +312,9 @@ def enroll_student(current_user):
             }
         }), 201
 
-    except Exception as e:
-        logger.exception(f"Unexpected error in enroll_student: {e}")
-        return jsonify({'error': f'Server error: {str(e)}'}), 500
+    except Exception:
+        logger.exception("Unexpected error in enroll_student")
+        return jsonify({'error': 'Unexpected server error during enrollment.'}), 500
 
 
 def execute_student_purge(company_id, name):

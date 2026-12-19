@@ -235,6 +235,23 @@ export function AdminProvider({ children }) {
   const [activeFilter, setActiveFilter] = useState('all');
   const [avatarErrors, setAvatarErrors] = useState({});
 
+  // Corporate Date Roster & Regularization State
+  const _istTodayIso = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  const [selectedAttendanceDate, setSelectedAttendanceDate] = useState(_istTodayIso);
+  const [dateRosterData, setDateRosterData] = useState(null);
+  const [dateLoading, setDateLoading] = useState(false);
+  const [regularizeModal, setRegularizeModal] = useState({
+    open: false,
+    name: '',
+    companyId: '',
+    date: '',
+    checkinTime: '',
+    checkoutTime: '',
+    dayStatus: 'Full Day',
+    saving: false,
+    error: ''
+  });
+
   // Modals & Settings Sub-Navigation
   const [modalImage, setModalImage] = useState(null);
   const [settingsSubTab, setSettingsSubTab] = useState('shift');
@@ -270,7 +287,14 @@ export function AdminProvider({ children }) {
     current_detected_ip: '',
     min_attendance_pct: 75,
     eligibility_mode: 'individual',
-    default_buffer_minutes: 0
+    default_buffer_minutes: 0,
+    grace_minutes: 30,
+    half_day_min_hours: '3.5',
+    min_checkout_cooldown: 15,
+    strict_half_day_lock: false,
+    missed_checkout_rule: 'half_day',
+    block_after_shift_end: true,
+    bypass_geofence_admin_kiosk: true
   });
   const [detectingAdminLoc, setDetectingAdminLoc] = useState(false);
   const [adminLocMsg, setAdminLocMsg] = useState('');
@@ -465,7 +489,14 @@ export function AdminProvider({ children }) {
           current_detected_ip: s['current_detected_ip'] || '',
           min_attendance_pct: s.min_attendance_pct != null ? Number(s.min_attendance_pct) : (s['Min Attendance Pct'] != null ? Number(s['Min Attendance Pct']) : 75),
           eligibility_mode: s.eligibility_mode || s['Eligibility Mode'] || 'individual',
-          default_buffer_minutes: s.default_buffer_minutes != null ? Number(s.default_buffer_minutes) : (s['Default Buffer Minutes'] != null ? Number(s['Default Buffer Minutes']) : 0)
+          default_buffer_minutes: s.default_buffer_minutes != null ? Number(s.default_buffer_minutes) : (s['Default Buffer Minutes'] != null ? Number(s['Default Buffer Minutes']) : 0),
+          grace_minutes: s['Grace Minutes'] != null ? Number(s['Grace Minutes']) : 30,
+          half_day_min_hours: s['Half Day Min Hours'] || '3.5',
+          min_checkout_cooldown: s['Min Checkout Cooldown'] != null ? Number(s['Min Checkout Cooldown']) : 15,
+          strict_half_day_lock: Boolean(s['Strict Half Day Lock']),
+          missed_checkout_rule: s['Missed Checkout Rule'] || 'half_day',
+          block_after_shift_end: s['Block After Shift End'] == null ? true : Boolean(s['Block After Shift End']),
+          bypass_geofence_admin_kiosk: s['Bypass Geofence Admin Kiosk'] == null ? true : Boolean(s['Bypass Geofence Admin Kiosk'])
         });
         const resolvedBuf = s.default_buffer_minutes != null ? Number(s.default_buffer_minutes) : (s['Default Buffer Minutes'] != null ? Number(s['Default Buffer Minutes']) : 0);
         setLectureBufferMinutes(Number.isFinite(resolvedBuf) ? resolvedBuf : 0);
@@ -961,10 +992,10 @@ export function AdminProvider({ children }) {
     }
   };
 
-  const handleForceCheckin = async (name) => {
+  const handleForceCheckin = async (name, branchId = '') => {
     if (!window.confirm(`Check in ${name} now?`)) return;
     try {
-      const res = await api.forceCheckin(name);
+      const res = await api.forceCheckin(name, branchId);
       const currentTime = formatTimeIST(res?.checkin_time || getLiveTimeIST());
       setAttendanceSuccessModal({
         open: true,
@@ -975,8 +1006,69 @@ export function AdminProvider({ children }) {
         message: res?.message || `Checked in ${name} successfully!`
       });
       await loadDashboardData();
+      if (selectedAttendanceDate !== _istTodayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate);
+      }
     } catch (err) {
       alert(err.message || 'Failed to check in student.');
+    }
+  };
+
+  const loadAttendanceForDate = async (dateIso = selectedAttendanceDate) => {
+    setDateLoading(true);
+    try {
+      const scopeParam = getEffectiveClassBranchId() || getActiveScopeParam();
+      const params = { date: dateIso };
+      if (scopeParam && scopeParam !== 'all') {
+        params.branch_id = scopeParam;
+      }
+      const res = await api.getTodayAttendance(params);
+      if (res) {
+        setDateRosterData(res);
+        if (dateIso === _istTodayIso) {
+          setTodayData(res);
+        }
+      }
+    } catch (err) {
+      console.error('Error loading attendance date:', err);
+    } finally {
+      setDateLoading(false);
+    }
+  };
+
+  const openRegularizeModal = (row, fallbackDate = selectedAttendanceDate) => {
+    setRegularizeModal({
+      open: true,
+      name: row.name,
+      companyId: row.company_id || getEffectiveClassBranchId() || '',
+      date: row.date_iso || row.date || fallbackDate,
+      checkinTime: row.checkin ? String(row.checkin).slice(0, 5) : (companyInfo.check_in_time || '09:00').slice(0, 5),
+      checkoutTime: row.checkout ? String(row.checkout).slice(0, 5) : (companyInfo.check_out_time || '18:00').slice(0, 5),
+      dayStatus: ['Full Day', 'Half Day', 'Absent'].includes(row.day_status) ? row.day_status : 'Full Day',
+      saving: false,
+      error: ''
+    });
+  };
+
+  const handleRegularizeSubmit = async (e) => {
+    e.preventDefault();
+    setRegularizeModal((prev) => ({ ...prev, saving: true, error: '' }));
+    try {
+      await api.regularizeAttendance({
+        name: regularizeModal.name,
+        branch_id: regularizeModal.companyId,
+        date: regularizeModal.date,
+        checkin_time: regularizeModal.checkinTime,
+        checkout_time: regularizeModal.checkoutTime,
+        day_status: regularizeModal.dayStatus
+      });
+      setRegularizeModal((prev) => ({ ...prev, open: false, saving: false }));
+      await loadAttendanceForDate(selectedAttendanceDate);
+      if (selectedAttendanceDate === _istTodayIso) {
+        await loadDashboardData();
+      }
+    } catch (err) {
+      setRegularizeModal((prev) => ({ ...prev, saving: false, error: err.message || 'Failed to update record.' }));
     }
   };
 
@@ -1112,10 +1204,10 @@ export function AdminProvider({ children }) {
     }
   };
 
-  const handleForceCheckout = async (name) => {
+  const handleForceCheckout = async (name, branchId = '') => {
     if (!window.confirm(`Force check-out for ${name} now?`)) return;
     try {
-      const res = await api.forceCheckout(name);
+      const res = await api.forceCheckout(name, branchId);
       const currentTime = formatTimeIST(res?.checkout_time || getLiveTimeIST());
       setAttendanceSuccessModal({
         open: true,
@@ -1126,6 +1218,9 @@ export function AdminProvider({ children }) {
         message: res?.message || `Checked out ${name} successfully!`
       });
       await loadDashboardData();
+      if (selectedAttendanceDate !== _istTodayIso) {
+        await loadAttendanceForDate(selectedAttendanceDate);
+      }
     } catch (err) {
       alert(err.message || 'Failed to force checkout.');
     }
@@ -1235,7 +1330,14 @@ export function AdminProvider({ children }) {
         kiosk_pin: kioskInfo.kiosk_pin,
         min_attendance_pct: companyInfo.min_attendance_pct,
         eligibility_mode: companyInfo.eligibility_mode,
-        default_buffer_minutes: Number(companyInfo.default_buffer_minutes || 0)
+        default_buffer_minutes: Number(companyInfo.default_buffer_minutes || 0),
+        grace_minutes: companyInfo.grace_minutes,
+        half_day_min_hours: companyInfo.half_day_min_hours,
+        min_checkout_cooldown: companyInfo.min_checkout_cooldown,
+        strict_half_day_lock: companyInfo.strict_half_day_lock,
+        missed_checkout_rule: companyInfo.missed_checkout_rule,
+        block_after_shift_end: companyInfo.block_after_shift_end,
+        bypass_geofence_admin_kiosk: companyInfo.bypass_geofence_admin_kiosk
       });
 
       if (kioskInfo.slug || kioskInfo.kiosk_pin) {
@@ -1539,16 +1641,22 @@ export function AdminProvider({ children }) {
   };
 
   // Derived Totals & Branch Stats
+  const activeAttData = (selectedAttendanceDate === _istTodayIso ? todayData : (dateRosterData || todayData));
   const totalStudents = todayData?.summary?.total_enrolled || students.length || 0;
-  const presentStudents = todayData?.summary?.present_today || 0;
-  const absentStudents = todayData?.summary?.absent_today || (totalStudents - presentStudents);
-  const roster = todayData?.roster || [];
+  const presentStudents = activeAttData?.summary?.present_today ?? (todayData?.summary?.present_today || 0);
+  const absentStudents = activeAttData?.summary?.absent_today ?? (totalStudents - presentStudents);
+  const roster = activeAttData?.roster || [];
   const fullDayCount = roster.filter(r => r.day_status === 'Full Day').length;
+  const attHalfDayCount = roster.filter(r => r.day_status === 'Half Day').length;
+  const attMissedCount = roster.filter(r => r.checkout_status === 'Missed Checkout').length;
   const filteredRoster = roster.filter(r => {
     const matchesSearch = r.name.toLowerCase().includes(searchQuery.toLowerCase());
-    if (activeFilter === 'present') return matchesSearch && r.status === 'Present';
-    if (activeFilter === 'absent') return matchesSearch && r.status !== 'Present';
-    return matchesSearch;
+    if (!matchesSearch) return false;
+    if (activeFilter === 'present') return r.status === 'Present';
+    if (activeFilter === 'absent') return r.status !== 'Present';
+    if (activeFilter === 'half_day') return r.day_status === 'Half Day';
+    if (activeFilter === 'missed_checkout') return r.checkout_status === 'Missed Checkout';
+    return true;
   });
 
   const branchHeadcountTotal = branches.reduce((acc, b) => acc + (b.total_headcount || 0), 0);
@@ -2007,9 +2115,21 @@ export function AdminProvider({ children }) {
     totalStudents,
     presentStudents,
     absentStudents,
+    attHalfDayCount,
+    attMissedCount,
     roster,
     fullDayCount,
     filteredRoster,
+    todayIso: _istTodayIso,
+    selectedAttendanceDate,
+    setSelectedAttendanceDate,
+    activeAttData,
+    dateLoading,
+    loadAttendanceForDate,
+    regularizeModal,
+    setRegularizeModal,
+    openRegularizeModal,
+    handleRegularizeSubmit,
     branchHeadcountTotal,
     branchPunchesTotal,
     activeUnitCount,

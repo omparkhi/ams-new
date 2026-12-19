@@ -30,6 +30,9 @@ export default function AdminModals() {
     showEditBranchPassword,
     setShowEditBranchPassword,
     handleUpdateBranch,
+    regularizeModal,
+    setRegularizeModal,
+    handleRegularizeSubmit,
     showChangePasswordModal,
     setShowChangePasswordModal,
   } = useAdmin();
@@ -351,6 +354,92 @@ export default function AdminModals() {
                 </button>
                 <button type="submit" className="btn-solid-primary" disabled={editBranchBusy}>
                   {editBranchBusy ? 'Saving Changes...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {regularizeModal?.open && (
+        <div className="modern-modal-overlay" onClick={() => !regularizeModal.saving && setRegularizeModal((p) => ({ ...p, open: false }))}>
+          <div className="modern-modal-dialog" style={{ maxWidth: '460px' }} onClick={(e) => e.stopPropagation()}>
+            <div className="card-header-flex">
+              <div>
+                <h3 className="card-title">Regularize Attendance — {regularizeModal.name}</h3>
+                <p className="card-subtitle">Date: {regularizeModal.date}</p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: '32px', height: '32px' }}
+                onClick={() => !regularizeModal.saving && setRegularizeModal((p) => ({ ...p, open: false }))}
+              >
+                ✕
+              </button>
+            </div>
+
+            {regularizeModal.error && (
+              <div style={{ marginBottom: '12px', padding: '8px 12px', borderRadius: '8px', background: '#FEF2F2', color: '#B91C1C', fontSize: '0.82rem' }}>
+                {regularizeModal.error}
+              </div>
+            )}
+
+            <form onSubmit={handleRegularizeSubmit}>
+              <div className="modal-form-grid-2" style={{ marginBottom: '14px' }}>
+                <div>
+                  <label className="payroll-control-label" style={{ display: 'block', marginBottom: '6px' }}>Check-In Time</label>
+                  <input
+                    type="time"
+                    className="payroll-input"
+                    style={{ width: '100%', textAlign: 'left' }}
+                    value={regularizeModal.checkinTime}
+                    onChange={(e) => setRegularizeModal((p) => ({ ...p, checkinTime: e.target.value }))}
+                    disabled={regularizeModal.dayStatus === 'Absent'}
+                  />
+                </div>
+                <div>
+                  <label className="payroll-control-label" style={{ display: 'block', marginBottom: '6px' }}>Check-Out Time</label>
+                  <input
+                    type="time"
+                    className="payroll-input"
+                    style={{ width: '100%', textAlign: 'left' }}
+                    value={regularizeModal.checkoutTime}
+                    onChange={(e) => setRegularizeModal((p) => ({ ...p, checkoutTime: e.target.value }))}
+                    disabled={regularizeModal.dayStatus === 'Absent'}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '18px' }}>
+                <label className="payroll-control-label" style={{ display: 'block', marginBottom: '6px' }}>Final Day Status</label>
+                <select
+                  className="payroll-input"
+                  style={{ width: '100%', textAlign: 'left', padding: '9px 12px' }}
+                  value={regularizeModal.dayStatus}
+                  onChange={(e) => setRegularizeModal((p) => ({ ...p, dayStatus: e.target.value }))}
+                >
+                  <option value="Full Day">Full Day (1.0 Credit)</option>
+                  <option value="Half Day">Half Day (0.5 Credit)</option>
+                  <option value="Absent">Absent (0 Credit)</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  disabled={regularizeModal.saving}
+                  onClick={() => setRegularizeModal((p) => ({ ...p, open: false }))}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-solid-primary"
+                  disabled={regularizeModal.saving}
+                >
+                  {regularizeModal.saving ? 'Saving...' : 'Save Regularization'}
                 </button>
               </div>
             </form>

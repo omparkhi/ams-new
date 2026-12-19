@@ -143,12 +143,20 @@ class ApiService {
     return this.request(`/attendance/today${query ? `?${query}` : ''}`, { method: 'GET' });
   }
 
-  forceCheckin(name) {
-    return this.request('/attendance/force-checkin', { method: 'POST', body: { name } });
+  forceCheckin(name, branchId = '') {
+    const body = { name };
+    if (branchId && branchId !== 'all') body.branch_id = branchId;
+    return this.request('/attendance/force-checkin', { method: 'POST', body });
   }
 
-  forceCheckout(name) {
-    return this.request('/attendance/force-checkout', { method: 'POST', body: { name } });
+  forceCheckout(name, branchId = '', extra = {}) {
+    const body = { name, ...extra };
+    if (branchId && branchId !== 'all') body.branch_id = branchId;
+    return this.request('/attendance/force-checkout', { method: 'POST', body });
+  }
+
+  regularizeAttendance(payload) {
+    return this.request('/attendance/regularize', { method: 'POST', body: payload });
   }
 
   getAttendanceHistory(params = {}) {
@@ -156,9 +164,11 @@ class ApiService {
     return this.request(`/attendance/history${query ? `?${query}` : ''}`, { method: 'GET' });
   }
 
-  async downloadExcel(month, year) {
+  async downloadExcel(month, year, branchId = '') {
     const token = this.getToken();
-    const query = new URLSearchParams({ month, year, token }).toString();
+    const params = { month, year, token };
+    if (branchId && branchId !== 'all') params.branch_id = branchId;
+    const query = new URLSearchParams(params).toString();
     const blob = await this.request(`/attendance/export-excel?${query}`, { method: 'GET', isBlob: true });
     
     // Create direct browser download trigger

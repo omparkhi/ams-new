@@ -268,6 +268,13 @@ def init_db_schema():
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Academic Year" VARCHAR(50) DEFAULT '';
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Section" VARCHAR(30) DEFAULT '';
             ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Credential Active" INTEGER DEFAULT 1;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Grace Minutes" INTEGER DEFAULT 30;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Half Day Min Hours" VARCHAR(20) DEFAULT '3.5';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Min Checkout Cooldown" INTEGER DEFAULT 15;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Strict Half Day Lock" INTEGER DEFAULT 0;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Missed Checkout Rule" VARCHAR(20) DEFAULT 'half_day';
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Block After Shift End" INTEGER DEFAULT 1;
+            ALTER TABLE Companies ADD COLUMN IF NOT EXISTS "Bypass Geofence Admin Kiosk" INTEGER DEFAULT 1;
             CREATE INDEX IF NOT EXISTS idx_comp_parent ON Companies("Parent Company ID");
             CREATE INDEX IF NOT EXISTS idx_comp_dept ON Companies("Department ID");
         """)
@@ -341,6 +348,9 @@ def init_db_schema():
         cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS punch_ip VARCHAR(100) DEFAULT \'\';')
         cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS location_status VARCHAR(50) DEFAULT \'Verified\';')
         cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS snapshot_base64 TEXT DEFAULT \'\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS checkin_flag VARCHAR(30) DEFAULT \'On Time\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS checkout_status VARCHAR(30) DEFAULT \'Normal\';')
+        cursor.execute('ALTER TABLE AttendanceRecords ADD COLUMN IF NOT EXISTS is_auto_closed INTEGER DEFAULT 0;')
 
         # 4. Leaves Table
         cursor.execute("""

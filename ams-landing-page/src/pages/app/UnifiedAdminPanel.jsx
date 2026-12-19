@@ -24,7 +24,15 @@ const resolveImageUrl = (url) => {
     return url;
   }
   const apiOrigin = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:5000/api').replace(/\/api\/?$/, '');
-  return `${apiOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
+  const fullUrl = `${apiOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
+  if (url.includes('/api/attendance/snapshot/')) {
+    const token = localStorage.getItem('ams_token');
+    if (token) {
+      const sep = fullUrl.includes('?') ? '&' : '?';
+      return `${fullUrl}${sep}token=${encodeURIComponent(token)}`;
+    }
+  }
+  return fullUrl;
 };
 
 function CustomPayrollSelect({ value, options, onChange, minWidth = '130px' }) {

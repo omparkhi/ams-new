@@ -41,10 +41,19 @@ export default function AdminAttendanceTab() {
     filteredRoster,
     presentStudents,
     absentStudents,
+    attHalfDayCount,
+    attMissedCount,
     activeFilter,
     setActiveFilter,
     handleForceCheckin,
     handleForceCheckout,
+    todayIso,
+    selectedAttendanceDate,
+    setSelectedAttendanceDate,
+    activeAttData,
+    dateLoading,
+    loadAttendanceForDate,
+    openRegularizeModal,
     renderBranchFilterPills,
     renderLectureControlBar,
   } = useAdmin();
@@ -820,27 +829,50 @@ export default function AdminAttendanceTab() {
       {renderBranchFilterPills()}
 
       <div className="att-table-section">
-        <div className="card-header-flex roster-header-flex">
+        <div className="card-header-flex roster-header-flex" style={{ flexWrap: 'wrap', gap: '12px' }}>
           <div>
-            <h3 className="card-title">Live Attendance Roster</h3>
-            <p className="card-subtitle">Real-time contactless check-in/out records for today</p>
+            <h3 className="card-title">
+              {selectedAttendanceDate === todayIso
+                ? 'Live Attendance Roster (Today)'
+                : `Attendance Roster — ${activeAttData?.date || selectedAttendanceDate}`}
+            </h3>
+            <p className="card-subtitle">
+              Real-time contactless check-in/out records &amp; regularization
+              {dateLoading ? ' • Refreshing...' : ''}
+            </p>
           </div>
 
-          <div className="filter-buttons-group">
-            {[
-              { key: 'all', label: `All (${roster.length})`, variant: 'roster-filter-all' },
-              { key: 'present', label: `Present (${presentStudents})`, variant: 'roster-filter-present' },
-              { key: 'absent', label: `Absent (${absentStudents})`, variant: 'roster-filter-absent' }
-            ].map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                className={`btn-outline roster-filter-btn ${f.variant} ${activeFilter === f.key ? 'active' : ''}`}
-                onClick={() => setActiveFilter(f.key)}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <input
+              type="date"
+              className="payroll-input"
+              style={{ width: 'auto', minWidth: '148px' }}
+              max={todayIso}
+              value={selectedAttendanceDate}
+              onChange={(e) => {
+                const nextDate = e.target.value || todayIso;
+                setSelectedAttendanceDate(nextDate);
+                loadAttendanceForDate(nextDate);
+              }}
+            />
+            <div className="filter-buttons-group">
+              {[
+                { key: 'all', label: `All (${roster.length})`, variant: 'roster-filter-all' },
+                { key: 'present', label: `Present (${presentStudents})`, variant: 'roster-filter-present' },
+                { key: 'half_day', label: `Half Day (${attHalfDayCount})`, variant: 'roster-filter-all' },
+                { key: 'missed_checkout', label: `Missed Checkout (${attMissedCount})`, variant: 'roster-filter-absent' },
+                { key: 'absent', label: `Absent (${absentStudents})`, variant: 'roster-filter-absent' }
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  className={`btn-outline roster-filter-btn ${f.variant} ${activeFilter === f.key ? 'active' : ''}`}
+                  onClick={() => setActiveFilter(f.key)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -898,26 +930,49 @@ export default function AdminAttendanceTab() {
                     )}
                   </td>
                   <td>
-                    <span className="dept-pill">{r.day_status || 'Regular'}</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                      <span className="dept-pill">
+                        {r.day_status === 'Half Day' && r.checkin_flag === 'Late'
+                          ? 'Half Day (Late)'
+                          : (r.day_status || 'Absent')}
+                      </span>
+                      {r.checkout_status === 'Missed Checkout' && (
+                        <span style={{ fontSize: '0.70rem', fontWeight: 600, color: '#D97706' }}>
+                          Missed Checkout
+                        </span>
+                      )}
+                      {r.checkout_status === 'Admin Regularized' && (
+                        <span style={{ fontSize: '0.70rem', fontWeight: 600, color: '#6857DF' }}>
+                          Admin Regularized
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td>
-                    {r.allow_checkout ? (
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      {selectedAttendanceDate === todayIso && r.allow_checkout ? (
+                        <button
+                          className="btn-table-action checkout"
+                          onClick={() => handleForceCheckout(r.name, r.company_id)}
+                        >
+                          Force Checkout
+                        </button>
+                      ) : selectedAttendanceDate === todayIso && !r.checkin ? (
+                        <button
+                          className="btn-table-action checkin"
+                          onClick={() => handleForceCheckin(r.name, r.company_id)}
+                        >
+                          Check In
+                        </button>
+                      ) : null}
                       <button
-                        className="btn-table-action checkout"
-                        onClick={() => handleForceCheckout(r.name)}
+                        type="button"
+                        className="payroll-btn-action edit-salary"
+                        onClick={() => openRegularizeModal(r)}
                       >
-                        Force Checkout
+                        {r.checkout_status === 'Missed Checkout' ? 'Fix Checkout' : 'Regularize'}
                       </button>
-                    ) : r.checkout ? (
-                      <span style={{ color: '#10B981', fontSize: '0.82rem', fontWeight: '600' }}>✓ Completed</span>
-                    ) : (
-                      <button
-                        className="btn-table-action checkin"
-                        onClick={() => handleForceCheckin(r.name)}
-                      >
-                        Check In
-                      </button>
-                    )}
+                    </div>
                   </td>
                 </tr>
               ))}

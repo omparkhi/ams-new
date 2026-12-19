@@ -565,6 +565,103 @@ export default function AdminSettingsTab() {
                             />
                           </td>
                         </tr>
+
+                        <tr>
+                          <td><strong>Late Grace Period (Mins)</strong></td>
+                          <td style={{ color: '#64748B' }}>Minutes allowed after shift start before check-in locks as Half Day</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <input
+                              type="number"
+                              min="0"
+                              max="360"
+                              className="payroll-input"
+                              style={{ width: '90px' }}
+                              value={companyInfo.grace_minutes ?? 30}
+                              onChange={(e) => setCompanyInfo({ ...companyInfo, grace_minutes: Number(e.target.value) })}
+                            />
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td><strong>Half-Day Min Hours</strong></td>
+                          <td style={{ color: '#64748B' }}>Minimum hours required for Half Day (below this = Short Attendance / 0 Pay)</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0.5"
+                              max="12"
+                              className="payroll-input"
+                              style={{ width: '90px' }}
+                              value={companyInfo.half_day_min_hours ?? '3.5'}
+                              onChange={(e) => setCompanyInfo({ ...companyInfo, half_day_min_hours: e.target.value })}
+                            />
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td><strong>Check-Out Cooldown (Mins)</strong></td>
+                          <td style={{ color: '#64748B' }}>Minimum gap after check-in to prevent accidental double-scan check-outs</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <input
+                              type="number"
+                              min="0"
+                              max="480"
+                              className="payroll-input"
+                              style={{ width: '90px' }}
+                              value={companyInfo.min_checkout_cooldown ?? 15}
+                              onChange={(e) => setCompanyInfo({ ...companyInfo, min_checkout_cooldown: Number(e.target.value) })}
+                            />
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td><strong>If Check-Out Missed</strong></td>
+                          <td style={{ color: '#64748B' }}>Automatic fallback grade when check-out is missing after day ends</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <CustomPayrollSelect
+                              minWidth="205px"
+                              value={companyInfo.missed_checkout_rule || 'half_day'}
+                              options={[
+                                { value: 'half_day', label: 'Mark Half Day (0.5 Pay)' },
+                                { value: 'absent', label: 'Mark Pending / Absent (0)' }
+                              ]}
+                              onChange={(val) => setCompanyInfo({ ...companyInfo, missed_checkout_rule: val })}
+                            />
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td><strong>Strict Half-Day Lock</strong></td>
+                          <td style={{ color: '#64748B' }}>Lock biometric check-out with countdown until Half-Day Min Hours finish</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <CustomPayrollSelect
+                              minWidth="150px"
+                              value={companyInfo.strict_half_day_lock ? 'locked' : 'cooldown'}
+                              options={[
+                                { value: 'cooldown', label: 'Cooldown Only' },
+                                { value: 'locked', label: 'Timer Locked' }
+                              ]}
+                              onChange={(val) => setCompanyInfo({ ...companyInfo, strict_half_day_lock: val === 'locked' })}
+                            />
+                          </td>
+                        </tr>
+
+                        <tr>
+                          <td><strong>After-Shift Check-In Cutoff</strong></td>
+                          <td style={{ color: '#64748B' }}>Block new biometric check-ins once shift window closes</td>
+                          <td style={{ textAlign: 'right' }}>
+                            <CustomPayrollSelect
+                              minWidth="150px"
+                              value={companyInfo.block_after_shift_end !== false ? 'block' : 'allow'}
+                              options={[
+                                { value: 'block', label: 'Block After Shift' },
+                                { value: 'allow', label: 'Allow Anytime' }
+                              ]}
+                              onChange={(val) => setCompanyInfo({ ...companyInfo, block_after_shift_end: val === 'block' })}
+                            />
+                          </td>
+                        </tr>
                       </>
                     )}
                   </tbody>
@@ -798,6 +895,24 @@ export default function AdminSettingsTab() {
                         />
                       </td>
                     </tr>
+
+                    {!isCollege && (
+                      <tr>
+                        <td><strong>Admin Reception Kiosk GPS</strong></td>
+                        <td style={{ color: '#64748B' }}>Allow desktop Admin Kiosk tab without GPS while keeping Member phones strict</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <CustomPayrollSelect
+                            minWidth="165px"
+                            value={companyInfo.bypass_geofence_admin_kiosk !== false ? 1 : 0}
+                            options={[
+                              { value: 1, label: 'Skip on Admin Tab' },
+                              { value: 0, label: 'Require Everywhere' }
+                            ]}
+                            onChange={(val) => setCompanyInfo({ ...companyInfo, bypass_geofence_admin_kiosk: Boolean(val) })}
+                          />
+                        </td>
+                      </tr>
+                    )}
 
                     <tr>
                       <td><strong>{isCollege ? 'Campus Wi-Fi IP Lock' : 'Office Wi-Fi IP Lock'}</strong></td>
